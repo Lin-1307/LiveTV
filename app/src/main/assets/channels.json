@@ -1,0 +1,2010 @@
+{
+ "version": "1.0.0",
+ "updated": "2026-12-22",
+ "note": "内置直播源均经完整 HLS 链路与视频流校验；CCTV 部分频道优先使用总台官方线路，每条多个不同主机备用线路并自动故障切换。",
+ "channels": [
+  {
+   "id": "cctv1",
+   "name": "CCTV-1 综合",
+   "logo": "C1",
+   "category": "央视",
+   "desc": "综合频道 · 新闻/剧场",
+   "tags": [
+    "综合",
+    "新闻",
+    "一套"
+   ],
+   "featured": true,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-1-HQ/G_CCTV-1-HQ.m3u8",
+    "https://ldncctvwbcdtxy.liveplay.myqcloud.com/ldncctvwbcd/cdrmldcctv1_1/index.m3u8?b=200-2100",
+    "https://ldncctvwbcdbd.a.bdydns.com/ldncctvwbcd/cdrmldcctv1_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv2",
+   "name": "CCTV-2 财经",
+   "logo": "C2",
+   "category": "央视",
+   "desc": "财经资讯 · 消费/市场",
+   "tags": [
+    "财经",
+    "经济",
+    "二套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-2-HQ/G_CCTV-2-HQ.m3u8",
+    "https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv2_1/index.m3u8?b=200-2100",
+    "https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv2_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv3",
+   "name": "CCTV-3 综艺",
+   "logo": "C3",
+   "category": "央视",
+   "desc": "综艺频道 · 晚会/综艺",
+   "tags": [
+    "综艺",
+    "文艺",
+    "三套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-3-HQ/G_CCTV-3-HQ.m3u8",
+    "http://gmxw.7766.org:808/hls/91/index.m3u8"
+   ]
+  },
+  {
+   "id": "cctv4",
+   "name": "CCTV-4 中文国际",
+   "logo": "C4",
+   "category": "央视",
+   "desc": "中文国际 · 全球资讯",
+   "tags": [
+    "国际",
+    "中文国际",
+    "四套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-4-HQ/G_CCTV-4-HQ.m3u8",
+    "http://221.13.234.92:9901/tsfile/live/0004_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "https://ldocctvwbcdtxy.liveplay.myqcloud.com/ldocctvwbcd/cdrmldcctv4_1/index.m3u8?b=200-2100",
+    "https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv4_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv5",
+   "name": "CCTV-5 体育",
+   "logo": "C5",
+   "category": "央视",
+   "desc": "体育频道 · 赛事直播",
+   "tags": [
+    "体育",
+    "足球",
+    "篮球",
+    "五套"
+   ],
+   "featured": true,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-5-HQ/G_CCTV-5-HQ.m3u8",
+    "http://221.226.51.220:50081/newlive/live/hls/6/live.m3u8",
+    "https://ldcctvwbcdtxy.liveplay.myqcloud.com/ldcctvwbcd/cdrmldcctv5_1/index.m3u8?b=200-2100",
+    "https://ldcctvwbcdbd.a.bdydns.com/ldcctvwbcd/cdrmldcctv5_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv5p",
+   "name": "CCTV-5+ 体育赛事",
+   "logo": "C5+",
+   "category": "央视",
+   "desc": "体育赛事 · 足球/网球",
+   "tags": [
+    "体育",
+    "赛事",
+    "五加"
+   ],
+   "featured": false,
+   "urls": [
+    "http://175.24.134.198:1234/641886773",
+    "http://116.237.170.51:7788/641886773",
+    "https://ldcctvwbcdbd.a.bdydns.com/ldcctvwbcd/cdrmldcctv5plus_1/index.m3u8?b=200-2100",
+    "https://ldcctvwbcdbyte.volcfcdn.com/ldcctvwbcd/cdrmldcctv5plus_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv6",
+   "name": "CCTV-6 电影",
+   "logo": "C6",
+   "category": "央视",
+   "desc": "电影频道 · 佳片连播",
+   "tags": [
+    "电影",
+    "影视",
+    "六套"
+   ],
+   "featured": true,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-6-HQ/G_CCTV-6-HQ.m3u8",
+    "http://104.152.209.49:8181/720p/cctv6.m3u8"
+   ]
+  },
+  {
+   "id": "cctv7",
+   "name": "CCTV-7 国防军事",
+   "logo": "C7",
+   "category": "央视",
+   "desc": "国防军事 · 军事报道",
+   "tags": [
+    "军事",
+    "国防",
+    "七套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-7-HQ/G_CCTV-7-HQ.m3u8",
+    "https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv7_1/index.m3u8?b=200-2100",
+    "https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv7_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv8",
+   "name": "CCTV-8 电视剧",
+   "logo": "C8",
+   "category": "央视",
+   "desc": "电视剧频道 · 热播剧场",
+   "tags": [
+    "电视剧",
+    "剧场",
+    "八套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-8-HQ/G_CCTV-8-HQ.m3u8",
+    "http://124.165.251.82:85/tsfile/live/0008_1.m3u8?key=txiptv&playlive=1&authid=0"
+   ]
+  },
+  {
+   "id": "cctv9",
+   "name": "CCTV-9 纪录",
+   "logo": "C9",
+   "category": "央视",
+   "desc": "纪录频道 · 自然/人文",
+   "tags": [
+    "纪录",
+    "纪录片",
+    "九套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-9-HQ/G_CCTV-9-HQ.m3u8",
+    "https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv9_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv10",
+   "name": "CCTV-10 科教",
+   "logo": "C10",
+   "category": "央视",
+   "desc": "科教频道 · 探索/发现",
+   "tags": [
+    "科教",
+    "探索",
+    "十套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-10-HQ/G_CCTV-10-HQ.m3u8",
+    "https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv10_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv11",
+   "name": "CCTV-11 戏曲",
+   "logo": "C11",
+   "category": "央视",
+   "desc": "戏曲频道 · 国粹经典",
+   "tags": [
+    "戏曲",
+    "京剧",
+    "十一套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-11-HQ/G_CCTV-11-HQ.m3u8",
+    "https://ldocctvwbcdtxy.liveplay.myqcloud.com/ldocctvwbcd/cdrmldcctv11_1/index.m3u8?b=200-2100",
+    "https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv11_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv12",
+   "name": "CCTV-12 社会与法",
+   "logo": "C12",
+   "category": "央视",
+   "desc": "社会与法 · 法治在线",
+   "tags": [
+    "法治",
+    "社会",
+    "十二套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-12-HQ/G_CCTV-12-HQ.m3u8",
+    "http://124.165.251.82:85/tsfile/live/0012_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv12_1/index.m3u8?b=200-2100",
+    "https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv12_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv13",
+   "name": "CCTV-13 新闻",
+   "logo": "C13",
+   "category": "央视",
+   "desc": "新闻频道 · 新闻直播间",
+   "tags": [
+    "新闻",
+    "资讯",
+    "十三套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel21/1080p.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-13-HQ/G_CCTV-13-HQ.m3u8",
+    "https://ldncctvwbcdbyte.volcfcdn.com/ldncctvwbcd/cdrmldcctv13_1/index.m3u8?b=200-2100",
+    "https://ldncctvwbcdbd.a.bdydns.com/ldncctvwbcd/cdrmldcctv13_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv14",
+   "name": "CCTV-14 少儿",
+   "logo": "C14",
+   "category": "央视",
+   "desc": "少儿频道 · 动画/益智",
+   "tags": [
+    "少儿",
+    "动画",
+    "儿童",
+    "十四套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-14-HQ/G_CCTV-14-HQ.m3u8",
+    "https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv14_1/index.m3u8?b=200-2100",
+    "https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv14_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv15",
+   "name": "CCTV-15 音乐",
+   "logo": "C15",
+   "category": "央视",
+   "desc": "音乐频道 · 音乐现场",
+   "tags": [
+    "音乐",
+    "歌曲",
+    "十五套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-15-HQ/G_CCTV-15-HQ.m3u8",
+    "https://ldocctvwbcdks.v.kcdnvip.com/ldocctvwbcd/cdrmldcctv15_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv16",
+   "name": "CCTV-16 奥林匹克",
+   "logo": "C16",
+   "category": "央视",
+   "desc": "奥林匹克 · 赛事/奥运",
+   "tags": [
+    "体育",
+    "奥运",
+    "奥林匹克"
+   ],
+   "featured": false,
+   "urls": [
+    "http://cdn5.163189.xyz/163189/cctv16",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226825/1.m3u8",
+    "https://ldcctvwbcdks.v.kcdnvip.com/ldcctvwbcd/cdrmldcctv16_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv17",
+   "name": "CCTV-17 农业农村",
+   "logo": "C17",
+   "category": "央视",
+   "desc": "农业农村 · 乡村振兴",
+   "tags": [
+    "农业",
+    "农村",
+    "十七套"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-17-HQ/G_CCTV-17-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226660/1.m3u8",
+    "https://ldocctvwbcdbyte.volcfcdn.com/ldocctvwbcd/cdrmldcctv17_1/index.m3u8?b=200-2100",
+    "https://ldocctvwbcdbd.a.bdydns.com/ldocctvwbcd/cdrmldcctv17_1/index.m3u8?b=200-2100"
+   ]
+  },
+  {
+   "id": "cctv4k",
+   "name": "CCTV-4K 超高清",
+   "logo": "4K",
+   "category": "央视",
+   "desc": "超高清频道 · 4K 直播",
+   "tags": [
+    "4K",
+    "超高清",
+    "央视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://206.187.210.30/sf/yt.php?l=0&type=play&id=cctv4k",
+    "http://104.152.209.49:8181/720p/cctv4k.m3u8"
+   ]
+  },
+  {
+   "id": "cgtn",
+   "name": "CGTN",
+   "logo": "CGTN",
+   "category": "央视",
+   "desc": "英语新闻 · 国际视野",
+   "tags": [
+    "cgtn",
+    "英语",
+    "国际",
+    "新闻"
+   ],
+   "featured": false,
+   "urls": [
+    "http://english-livetx.cgtn.com/hls/yypdyyctzb_hd.m3u8",
+    "https://0472.org/hls/cgtn.m3u8"
+   ]
+  },
+  {
+   "id": "bjws",
+   "name": "北京卫视",
+   "logo": "北京",
+   "category": "卫视",
+   "desc": "首都品质 · 新闻/剧场",
+   "tags": [
+    "北京",
+    "首都",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_BEIJING-HQ/G_BEIJING-HQ.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000083.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226719/1.m3u8"
+   ]
+  },
+  {
+   "id": "tjws",
+   "name": "天津卫视",
+   "logo": "天津",
+   "category": "卫视",
+   "desc": "津彩生活 · 剧场/综艺",
+   "tags": [
+    "天津",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_TIANJIN-HQ/G_TIANJIN-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226686/1.m3u8"
+   ]
+  },
+  {
+   "id": "hbws",
+   "name": "河北卫视",
+   "logo": "河北",
+   "category": "卫视",
+   "desc": "燕赵风采 · 新闻/剧场",
+   "tags": [
+    "河北",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://event.pull.hebtv.com/jishi/weishi_tingyun.m3u8",
+    "http://61.136.172.236:9901/tsfile/live/0117_1.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000108.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_HEBEI-HQ/G_HEBEI-HQ.m3u8"
+   ]
+  },
+  {
+   "id": "sxws",
+   "name": "山西卫视",
+   "logo": "山西",
+   "category": "卫视",
+   "desc": "表里山河 · 剧场/文化",
+   "tags": [
+    "山西",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://119.39.9.8:9901/tsfile/live/0118_1.m3u8"
+   ]
+  },
+  {
+   "id": "nmgws",
+   "name": "内蒙古卫视",
+   "logo": "内蒙",
+   "category": "卫视",
+   "desc": "草原之声 · 新闻/文艺",
+   "tags": [
+    "内蒙古",
+    "内蒙",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://play1-qk.nmtv.cn/live/1769652018126032.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_NEIMENGGU/G_NEIMENGGU.m3u8",
+    "http://8.138.7.223/so/tool/live/20261201111421_00011.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000110.m3u8"
+   ]
+  },
+  {
+   "id": "lnws",
+   "name": "辽宁卫视",
+   "logo": "辽宁",
+   "category": "卫视",
+   "desc": "北方风情 · 春晚/剧场",
+   "tags": [
+    "辽宁",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_LIAONING-HQ/G_LIAONING-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226689/1.m3u8"
+   ]
+  },
+  {
+   "id": "jlws",
+   "name": "吉林卫视",
+   "logo": "吉林",
+   "category": "卫视",
+   "desc": "精彩吉林 · 综艺/剧场",
+   "tags": [
+    "吉林",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://221.7.175.154:8445/tsfile/live/1014_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://49.87.154.246:85/tsfile/live/0116_1.m3u8?key=txiptv",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_JILIN-HQ/G_JILIN-HQ.m3u8",
+    "http://218.13.139.26:9901/tsfile/live/0116_1.m3u8?key=txiptv&playlive=1&authid=0"
+   ]
+  },
+  {
+   "id": "hljws",
+   "name": "黑龙江卫视",
+   "logo": "龙江",
+   "category": "卫视",
+   "desc": "北国风光 · 新闻/剧场",
+   "tags": [
+    "黑龙江",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://58.56.162.102:4466/newlive/live/hls/27/live.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_HEILONGJIANG-HQ/G_HEILONGJIANG-HQ.m3u8",
+    "http://36.110.54.118:866/hls/25/index.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000095.m3u8"
+   ]
+  },
+  {
+   "id": "dfws",
+   "name": "东方卫视",
+   "logo": "东方",
+   "category": "卫视",
+   "desc": "番茄台 · 品质综艺/剧场",
+   "tags": [
+    "东方",
+    "上海",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://bp-resource-dfl.bestv.cn/155/3/video.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_DONGFANG-HQ/G_DONGFANG-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226734/1.m3u8",
+    "http://bp-resource-dfl.bestv.cn/148/3/video.m3u8"
+   ]
+  },
+  {
+   "id": "jsws",
+   "name": "江苏卫视",
+   "logo": "江苏",
+   "category": "卫视",
+   "desc": "幸福中国 · 情感/剧场",
+   "tags": [
+    "江苏",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_JIANGSU-HQ/G_JIANGSU-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226692/1.m3u8"
+   ]
+  },
+  {
+   "id": "zjws",
+   "name": "浙江卫视",
+   "logo": "浙江",
+   "category": "卫视",
+   "desc": "中国蓝 · 综艺/剧场",
+   "tags": [
+    "浙江",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel001/1080p.m3u8",
+    "http://ali-m-l.cztv.com:80/channels/lantian/channel001/1080p.m3u8",
+    "http://ali-xwl.cztv.com/live/channel011080Plxw.m3u8",
+    "http://ali-vl.cztv.com/channels/lantian/channel001/360p.m3u8"
+   ]
+  },
+  {
+   "id": "ahws",
+   "name": "安徽卫视",
+   "logo": "安徽",
+   "category": "卫视",
+   "desc": "剧行天下 · 剧场/综艺",
+   "tags": [
+    "安徽",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_ANHUI-HQ/G_ANHUI-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226655/1.m3u8"
+   ]
+  },
+  {
+   "id": "dnws",
+   "name": "东南卫视",
+   "logo": "东南",
+   "category": "卫视",
+   "desc": "海峡情怀 · 资讯/剧场",
+   "tags": [
+    "东南",
+    "福建",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_DONGNAN-HQ/G_DONGNAN-HQ.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000483.m3u8",
+    "http://live.zohi.tv/video/s10001-fztv-3/index.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226670/1.m3u8"
+   ]
+  },
+  {
+   "id": "jxws",
+   "name": "江西卫视",
+   "logo": "江西",
+   "category": "卫视",
+   "desc": "红色摇篮 · 剧场/资讯",
+   "tags": [
+    "江西",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://112.27.5.218:9901/tsfile/live/faacts/0138_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_JIANGXI-HQ/G_JIANGXI-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226682/1.m3u8"
+   ]
+  },
+  {
+   "id": "sdws",
+   "name": "山东卫视",
+   "logo": "山东",
+   "category": "卫视",
+   "desc": "好客山东 · 综艺/剧场",
+   "tags": [
+    "山东",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_SHANDONG-HQ/G_SHANDONG-HQ.m3u8",
+    "http://61.136.172.236:9901/tsfile/live/0131_1.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000099.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226693/1.m3u8"
+   ]
+  },
+  {
+   "id": "henws",
+   "name": "河南卫视",
+   "logo": "河南",
+   "category": "卫视",
+   "desc": "文化中国 · 国潮/剧场",
+   "tags": [
+    "河南",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.76.248.139/live/bfgd/4200000339.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_HENAN-HQ/G_HENAN-HQ.m3u8",
+    "http://61.136.172.236:9901/tsfile/live/0139_1.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226687/1.m3u8"
+   ]
+  },
+  {
+   "id": "hubws",
+   "name": "湖北卫视",
+   "logo": "湖北",
+   "category": "卫视",
+   "desc": "长江传媒 · 新闻/剧场",
+   "tags": [
+    "湖北",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.76.248.139/live/bfgd/4200000102.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_HUBEI-HQ/G_HUBEI-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226713/1.m3u8"
+   ]
+  },
+  {
+   "id": "hnws",
+   "name": "湖南卫视",
+   "logo": "湖南",
+   "category": "卫视",
+   "desc": "芒果台 · 综艺/剧场",
+   "tags": [
+    "湖南",
+    "芒果",
+    "卫视",
+    "卫视"
+   ],
+   "featured": true,
+   "urls": [
+    "http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/dWlwPTEyNy4wLjAuMSZ1aWQ9cWluZy1jbXMmbm5fdGltZXpvbmU9OCZjZG5leF9pZD1hbF9obHNfbGR2dCZ1dWlkPTliODY4NmU5ZTM2YzYwMmMmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_HUNAN-HQ/G_HUNAN-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226698/1.m3u8",
+    "http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8"
+   ]
+  },
+  {
+   "id": "gdws",
+   "name": "广东卫视",
+   "logo": "广东",
+   "category": "卫视",
+   "desc": "活力广东 · 新闻/剧场",
+   "tags": [
+    "广东",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_GUANGDONG-HQ/G_GUANGDONG-HQ.m3u8"
+   ]
+  },
+  {
+   "id": "gxws",
+   "name": "广西卫视",
+   "logo": "广西",
+   "category": "卫视",
+   "desc": "壮美广西 · 剧场/风情",
+   "tags": [
+    "广西",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_GUANGXI-HQ/G_GUANGXI-HQ.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000116.m3u8",
+    "https://hlscdn.liangtv.cn/live/de0f97348eb84f62aa6b7d8cf0430770/dd505d87880c478f901f38560ca4d4e6.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226681/1.m3u8"
+   ]
+  },
+  {
+   "id": "hnws2",
+   "name": "海南卫视",
+   "logo": "海南",
+   "category": "卫视",
+   "desc": "阳光海南 · 旅游/剧场",
+   "tags": [
+    "海南",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://183.11.239.36:808/hls/124/index.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000473.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_HAINAN-HQ/G_HAINAN-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226679/1.m3u8"
+   ]
+  },
+  {
+   "id": "cqws",
+   "name": "重庆卫视",
+   "logo": "重庆",
+   "category": "卫视",
+   "desc": "山水之城 · 剧场/综艺",
+   "tags": [
+    "重庆",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CHONGQING-HQ/G_CHONGQING-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226680/1.m3u8"
+   ]
+  },
+  {
+   "id": "scws",
+   "name": "四川卫视",
+   "logo": "四川",
+   "category": "卫视",
+   "desc": "天府之国 · 剧场/文化",
+   "tags": [
+    "四川",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_SICHUAN-HQ/G_SICHUAN-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226659/1.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226697/1.m3u8"
+   ]
+  },
+  {
+   "id": "gzws",
+   "name": "贵州卫视",
+   "logo": "贵州",
+   "category": "卫视",
+   "desc": "多彩贵州 · 剧场/人文",
+   "tags": [
+    "贵州",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_GUIZHOU-HQ/G_GUIZHOU-HQ.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226672/1.m3u8"
+   ]
+  },
+  {
+   "id": "ynws",
+   "name": "云南卫视",
+   "logo": "云南",
+   "category": "卫视",
+   "desc": "七彩云南 · 剧场/自然",
+   "tags": [
+    "云南",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_YUNNAN-HQ/G_YUNNAN-HQ.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000482.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226709/1.m3u8"
+   ]
+  },
+  {
+   "id": "xzws",
+   "name": "西藏卫视",
+   "logo": "西藏",
+   "category": "卫视",
+   "desc": "雪域高原 · 风情/剧场",
+   "tags": [
+    "西藏",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://112.27.5.218:9901/tsfile/live/0111_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://58.56.162.102:4466/newlive/live/hls/45/live.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_XIZANG/G_XIZANG.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226710/1.m3u8"
+   ]
+  },
+  {
+   "id": "gsws",
+   "name": "甘肃卫视",
+   "logo": "甘肃",
+   "category": "卫视",
+   "desc": "丝路明珠 · 剧场/人文",
+   "tags": [
+    "甘肃",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_GANSU-HQ/G_GANSU-HQ.m3u8",
+    "http://183.11.239.36:808/hls/119/index.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000119.m3u8",
+    "http://218.13.170.98:9901/tsfile/live/0141_1.m3u8"
+   ]
+  },
+  {
+   "id": "qhws",
+   "name": "青海卫视",
+   "logo": "青海",
+   "category": "卫视",
+   "desc": "大美青海 · 剧场/自然",
+   "tags": [
+    "青海",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.76.248.139/live/bfgd/4200000111.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_QINGHAI/G_QINGHAI.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226696/1.m3u8"
+   ]
+  },
+  {
+   "id": "nxws",
+   "name": "宁夏卫视",
+   "logo": "宁夏",
+   "category": "卫视",
+   "desc": "塞上江南 · 剧场/资讯",
+   "tags": [
+    "宁夏",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_NINGXIA/G_NINGXIA.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000118.m3u8",
+    "http://58.56.162.102:4466/newlive/live/hls/43/live.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226691/1.m3u8"
+   ]
+  },
+  {
+   "id": "xjws",
+   "name": "新疆卫视",
+   "logo": "新疆",
+   "category": "卫视",
+   "desc": "天山南北 · 歌舞/剧场",
+   "tags": [
+    "新疆",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_XINJIANG/G_XINJIANG.m3u8",
+    "http://218.84.12.186:8001/hls/main/playlist.m3u8?zxinjd",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226700/1.m3u8"
+   ]
+  },
+  {
+   "id": "szws",
+   "name": "深圳卫视",
+   "logo": "深圳",
+   "category": "卫视",
+   "desc": "特区窗口 · 新闻/财经",
+   "tags": [
+    "深圳",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.76.248.139/live/bfgd/4200000100.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_SHENZHEN-HQ/G_SHENZHEN-HQ.m3u8",
+    "http://gmxw.7766.org:808/hls/45/index.m3u8",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226688/1.m3u8"
+   ]
+  },
+  {
+   "id": "xmws",
+   "name": "厦门卫视",
+   "logo": "厦门",
+   "category": "卫视",
+   "desc": "两岸交流 · 闽南/剧场",
+   "tags": [
+    "厦门",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_XIAMEN/G_XIAMEN.m3u8",
+    "http://110.80.17.38:9999/tsfile/live/0128_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://221.226.51.220:50081/newlive/live/hls/28/live.m3u8",
+    "http://8.138.7.223/so/tool/live/20261201111421_00019.m3u8"
+   ]
+  },
+  {
+   "id": "ybws",
+   "name": "延边卫视",
+   "logo": "延边",
+   "category": "卫视",
+   "desc": "朝鲜族风情 · 歌舞/剧场",
+   "tags": [
+    "延边",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://l.cztvcloud.com/channels/lantian/SXxinchang2/720p.m3u8",
+    "http://183.237.71.182:40000/hls/60/index.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000117.m3u8",
+    "http://gmxw.7766.org:808/hls/15/index.m3u8"
+   ]
+  },
+  {
+   "id": "ssws",
+   "name": "三沙卫视",
+   "logo": "三沙",
+   "category": "卫视",
+   "desc": "南海明珠 · 海洋/资讯",
+   "tags": [
+    "三沙",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://221.226.51.220:50081/newlive/live/hls/38/live.m3u8",
+    "http://183.11.239.36:808/hls/76/index.m3u8"
+   ]
+  },
+  {
+   "id": "btws",
+   "name": "兵团卫视",
+   "logo": "兵团",
+   "category": "卫视",
+   "desc": "屯垦戍边 · 资讯/剧场",
+   "tags": [
+    "兵团",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.76.248.139/live/bfgd/4200000124.m3u8",
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_BINGTUAN/G_BINGTUAN.m3u8",
+    "http://bobohome.ignorelist.com:20247/migu?id=956923145",
+    "http://rrs01.hw.gmcc.net:8088/PLTV/81/224/3221226661/1.m3u8"
+   ]
+  },
+  {
+   "id": "nlws",
+   "name": "农林卫视",
+   "logo": "农林",
+   "category": "卫视",
+   "desc": "三农服务 · 科技/剧场",
+   "tags": [
+    "农林",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://112.27.5.218:9901/tsfile/live/1014_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://222.90.21.30:9901/hls/66/index.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000122.m3u8",
+    "http://8.138.214.88:1905/relay/shaanxi-nonglin.m3u8"
+   ]
+  },
+  {
+   "id": "adws",
+   "name": "安多卫视",
+   "logo": "安多",
+   "category": "卫视",
+   "desc": "藏语安多 · 文化/剧场",
+   "tags": [
+    "安多",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://play.kankanlive.com/live/1711956137852982.m3u8",
+    "http://206.187.210.30/sf/yt.php?l=0&type=play&id=qhzy",
+    "http://206.187.210.30/sf/yt.php?l=1&type=play&id=qhzy"
+   ]
+  },
+  {
+   "id": "kbws",
+   "name": "康巴卫视",
+   "logo": "康巴",
+   "category": "卫视",
+   "desc": "康巴藏语 · 文化/剧场",
+   "tags": [
+    "康巴",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://110.185.237.164:8888/hls/30/index.m3u8",
+    "http://206.187.210.30/sf/yt.php?l=1&type=play&id=kbws",
+    "http://206.187.210.30/sf/yt.php?l=0&type=play&id=kbws"
+   ]
+  },
+  {
+   "id": "dwqws",
+   "name": "大湾区卫视",
+   "logo": "湾区",
+   "category": "卫视",
+   "desc": "湾区视野 · 财经/生活",
+   "tags": [
+    "大湾区",
+    "湾区",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://gmxw.7766.org:808/hls/132/index.m3u8",
+    "http://183.11.239.36:808/hls/132/index.m3u8",
+    "http://8.138.7.223/tv/dwq.m3u8"
+   ]
+  },
+  {
+   "id": "hxws",
+   "name": "海峡卫视",
+   "logo": "海峡",
+   "category": "卫视",
+   "desc": "两岸一家 · 文化/剧场",
+   "tags": [
+    "海峡",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://183.250.156.180:9999/newlive/live/hls/25/live.m3u8",
+    "http://218.104.239.114:9901/tsfile/live/0150_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://by4.nty.tv189.cn/live/tm-xphxws-4000k.m3u8",
+    "http://8.138.7.223/tv/xxqg1.php?id=hxws"
+   ]
+  },
+  {
+   "id": "nfws",
+   "name": "南方卫视",
+   "logo": "南方",
+   "category": "卫视",
+   "desc": "南方视角 · 生活/剧场",
+   "tags": [
+    "南方",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.237.39.10:9901/tsfile/live/1012_1.m3u8?key=txiptv&playlive=1&down=1",
+    "http://120.198.95.220:9901/tsfile/live/1012_1.m3u8?key=txiptv&playlive=1&down=1",
+    "http://116.77.33.98:44330/tsfile/live/1007_1.m3u8?key=txiptv&playlive=0&authid=0"
+   ]
+  },
+  {
+   "id": "nmgmy",
+   "name": "内蒙古蒙语卫视",
+   "logo": "蒙语",
+   "category": "卫视",
+   "desc": "蒙语卫视频道 · 草原文化",
+   "tags": [
+    "内蒙古",
+    "蒙语",
+    "卫视",
+    "卫视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://8.138.214.88:1905/proxy/nmtv-mongolian-satellite.m3u8",
+    "http://8.138.7.223/so/tool/live/20261205082241_00014.m3u8"
+   ]
+  },
+  {
+   "id": "chc_home",
+   "name": "CHC家庭影院",
+   "logo": "CHC家",
+   "category": "影视",
+   "desc": "付费电影 · 家庭影院",
+   "tags": [
+    "电影",
+    "影视",
+    "chc",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://61.162.52.6:8088/newlive/live/hls/60/live.m3u8",
+    "http://dassby.qqff.top:99/live/CHC%E5%AE%B6%E5%BA%AD%E5%BD%B1%E9%99%A2/index.m3u8"
+   ]
+  },
+  {
+   "id": "chc_action",
+   "name": "CHC动作电影",
+   "logo": "CHC动",
+   "category": "影视",
+   "desc": "付费电影 · 动作大片",
+   "tags": [
+    "电影",
+    "影视",
+    "动作",
+    "chc",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.198.86.186:9901/tsfile/live/1047_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://120.238.94.82:9901/tsfile/live/1052_1.m3u8",
+    "http://120.238.84.45:9901/tsfile/live/1094_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://113.26.251.182:8009/hls/83/index.m3u8"
+   ]
+  },
+  {
+   "id": "dy1",
+   "name": "第一剧场",
+   "logo": "剧场1",
+   "category": "影视",
+   "desc": "精品剧场 · 热播好剧",
+   "tags": [
+    "影视",
+    "剧场",
+    "电视剧",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://183.11.239.36:808/hls/98/index.m3u8",
+    "http://221.7.49.226:50085/tsfile/live/0018_4.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://dassby.qqff.top:99/live/%E7%AC%AC%E4%B8%80%E5%89%A7%E5%9C%BA/index.m3u8",
+    "http://47.97.252.137:8088/daili/dyjc.m3u8?line=0"
+   ]
+  },
+  {
+   "id": "hj",
+   "name": "怀旧剧场",
+   "logo": "怀旧",
+   "category": "影视",
+   "desc": "经典重温 · 怀旧好剧",
+   "tags": [
+    "影视",
+    "剧场",
+    "怀旧",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.76.248.139/live/bfgd/4200000224.m3u8",
+    "http://120.238.84.45:9901/tsfile/live/1091_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://221.7.49.226:50085/tsfile/live/0017_6.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://111.61.236.247:9081/hls/67/index.m3u8"
+   ]
+  },
+  {
+   "id": "fyjc",
+   "name": "风云剧场",
+   "logo": "风云",
+   "category": "影视",
+   "desc": "风云剧场 · 热播剧集",
+   "tags": [
+    "影视",
+    "剧场",
+    "电视剧",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.238.84.45:9901/tsfile/live/1090_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://183.11.239.36:808/hls/95/index.m3u8",
+    "http://dassby.qqff.top:99/live/%E9%A3%8E%E4%BA%91%E5%89%A7%E5%9C%BA/index.m3u8",
+    "http://221.7.49.226:50085/tsfile/live/0017_7.m3u8?key=txiptv&playlive=1&authid=0"
+   ]
+  },
+  {
+   "id": "dzyd",
+   "name": "动作影院",
+   "logo": "动作",
+   "category": "影视",
+   "desc": "动作电影 · 硬核连播",
+   "tags": [
+    "电影",
+    "影视",
+    "动作",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://113.25.252.226:9901/tsfile/live/1002_1.m3u8?key=txiptv&playlive=1&authid=0"
+   ]
+  },
+  {
+   "id": "jddy",
+   "name": "经典电影",
+   "logo": "经典",
+   "category": "影视",
+   "desc": "经典电影 · 百看不厌",
+   "tags": [
+    "电影",
+    "影视",
+    "经典",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.196.235.42:9901/tsfile/live/1045_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://120.198.84.146:9901/tsfile/live/1016_1.m3u8",
+    "http://120.238.84.45:9901/tsfile/live/1040_1.m3u8?key=txiptv&playlive=1&authid=0"
+   ]
+  },
+  {
+   "id": "tdy",
+   "name": "淘电影",
+   "logo": "淘电影",
+   "category": "影视",
+   "desc": "精选电影 · 淘片时光",
+   "tags": [
+    "电影",
+    "影视",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://36.110.54.118:866/hls/21/index.m3u8"
+   ]
+  },
+  {
+   "id": "gdys",
+   "name": "广东影视",
+   "logo": "广东影",
+   "category": "影视",
+   "desc": "岭南影视 · 粤语/剧场",
+   "tags": [
+    "广东",
+    "影视",
+    "电影",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.198.86.186:9901/tsfile/live/1018_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://120.198.84.146:9901/tsfile/live/1010_1.m3u8",
+    "http://112.92.129.96:9898/hls/10/index.m3u8",
+    "http://xhyx.gz.cn:1698/hls/65/index.m3u8"
+   ]
+  },
+  {
+   "id": "zjjx",
+   "name": "浙江教科影视",
+   "logo": "浙影",
+   "category": "影视",
+   "desc": "浙江影视 · 好剧连播",
+   "tags": [
+    "浙江",
+    "影视",
+    "剧场",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel04/1080p.m3u8",
+    "http://ali-vl.cztv.com/channels/lantian/channel004/360p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel004/1080p.m3u8"
+   ]
+  },
+  {
+   "id": "nnys",
+   "name": "南宁影视娱乐",
+   "logo": "南宁影",
+   "category": "影视",
+   "desc": "绿城影视 · 娱乐剧场",
+   "tags": [
+    "南宁",
+    "影视",
+    "娱乐",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://hls.nntv.cn/nnlive/YSYL_244.m3u8"
+   ]
+  },
+  {
+   "id": "xjys",
+   "name": "喜剧影院",
+   "logo": "喜剧",
+   "category": "影视",
+   "desc": "喜剧电影 · 开心连播",
+   "tags": [
+    "电影",
+    "影视",
+    "喜剧",
+    "影视"
+   ],
+   "featured": false,
+   "urls": [
+    "http://tv.zimtv.cn/tv/player/api/huya.php?id=11602044"
+   ]
+  },
+  {
+   "id": "kaku",
+   "name": "卡酷少儿",
+   "logo": "卡酷",
+   "category": "少儿",
+   "desc": "动画王国 · 快乐童年",
+   "tags": [
+    "少儿",
+    "动画",
+    "儿童",
+    "少儿"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_KAKU/G_KAKU.m3u8",
+    "http://43.132.81.161:80/brtv-play.v.btime.com/live/btv_sn_20170706_s10.m3u8"
+   ]
+  },
+  {
+   "id": "haha",
+   "name": "哈哈炫动",
+   "logo": "哈哈",
+   "category": "少儿",
+   "desc": "炫动卡通 · 益智动画",
+   "tags": [
+    "少儿",
+    "动画",
+    "儿童",
+    "少儿"
+   ],
+   "featured": false,
+   "urls": [
+    "http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_XUANDONG/G_XUANDONG.m3u8"
+   ]
+  },
+  {
+   "id": "youman",
+   "name": "优漫卡通",
+   "logo": "优漫",
+   "category": "少儿",
+   "desc": "优漫卡通 · 优秀动画",
+   "tags": [
+    "少儿",
+    "动画",
+    "儿童",
+    "少儿"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.198.84.146:9901/tsfile/live/1067_1.m3u8"
+   ]
+  },
+  {
+   "id": "dongman",
+   "name": "动漫秀场",
+   "logo": "动漫",
+   "category": "少儿",
+   "desc": "动漫剧场 · 热血冒险",
+   "tags": [
+    "少儿",
+    "动画",
+    "动漫",
+    "少儿"
+   ],
+   "featured": false,
+   "urls": [
+    "http://113.26.251.182:8009/hls/80/index.m3u8"
+   ]
+  },
+  {
+   "id": "gdse",
+   "name": "广东少儿",
+   "logo": "广东少",
+   "category": "少儿",
+   "desc": "南粤少儿 · 动画/益智",
+   "tags": [
+    "少儿",
+    "广东",
+    "动画",
+    "少儿"
+   ],
+   "featured": false,
+   "urls": [
+    "http://112.92.129.96:9898/hls/131/index.m3u8",
+    "http://120.198.84.146:9901/tsfile/live/1011_1.m3u8",
+    "http://xhyx.gz.cn:1698/hls/66/index.m3u8"
+   ]
+  },
+  {
+   "id": "zjse",
+   "name": "浙江少儿",
+   "logo": "浙江少",
+   "category": "少儿",
+   "desc": "浙江少儿 · 动画/成长",
+   "tags": [
+    "少儿",
+    "浙江",
+    "动画",
+    "少儿"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel008/1080p.m3u8",
+    "http://ali-vl.cztv.com/channels/lantian/channel008/360p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel008/1080p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel008/1080p.m3u8?"
+   ]
+  },
+  {
+   "id": "fzse",
+   "name": "福州少儿",
+   "logo": "福州少",
+   "category": "少儿",
+   "desc": "福州少儿 · 动画/亲子",
+   "tags": [
+    "少儿",
+    "福州",
+    "动画",
+    "少儿"
+   ],
+   "featured": false,
+   "urls": [
+    "http://live.zohi.tv/video/s10001-fztv-4/index.m3u8"
+   ]
+  },
+  {
+   "id": "cgtn_doc",
+   "name": "CGTN纪录",
+   "logo": "GTN纪",
+   "category": "纪录",
+   "desc": "国际纪录 · 中国故事",
+   "tags": [
+    "纪录",
+    "纪录片",
+    "cgtn",
+    "纪录"
+   ],
+   "featured": false,
+   "urls": [
+    "https://english-livetx.cgtn.com/hls/yypdjlctzb_hd.m3u8",
+    "https://0472.org/hls/cgtnd.m3u8"
+   ]
+  },
+  {
+   "id": "zjdoc",
+   "name": "之江纪录",
+   "logo": "之江",
+   "category": "纪录",
+   "desc": "之江纪录 · 人文自然",
+   "tags": [
+    "纪录",
+    "纪录片",
+    "浙江",
+    "纪录"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel012/1080p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel12/720p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel012/1080p.m3u8"
+   ]
+  },
+  {
+   "id": "worldgeo",
+   "name": "世界地理",
+   "logo": "地理",
+   "category": "纪录",
+   "desc": "世界地理 · 探索发现",
+   "tags": [
+    "纪录",
+    "地理",
+    "探索",
+    "纪录"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.76.248.139/live/bfgd/4200000177.m3u8",
+    "http://dassby.qqff.top:99/live/%E4%B8%96%E7%95%8C%E5%9C%B0%E7%90%86/index.m3u8"
+   ]
+  },
+  {
+   "id": "oldstory",
+   "name": "老故事",
+   "logo": "老故事",
+   "category": "纪录",
+   "desc": "老故事 · 岁月留声",
+   "tags": [
+    "纪录",
+    "人文",
+    "历史",
+    "纪录"
+   ],
+   "featured": false,
+   "urls": [
+    "http://112.27.5.218:9901/tsfile/live/1012_1.m3u8",
+    "http://110.53.235.13:10085/tsfile/live/1002_1.m3u8?key=txiptv&playlive=1&authid=0",
+    "http://45.192.97.170:8880/play/1694.m3u8",
+    "http://183.11.239.36:808/hls/26/index.m3u8"
+   ]
+  },
+  {
+   "id": "fyyy",
+   "name": "风云音乐",
+   "logo": "风云乐",
+   "category": "音乐",
+   "desc": "风云音乐 · 流行金曲",
+   "tags": [
+    "音乐",
+    "金曲",
+    "mtv"
+   ],
+   "featured": false,
+   "urls": [
+    "http://dassby.qqff.top:99/live/%E9%A3%8E%E4%BA%91%E9%9F%B3%E4%B9%90/index.m3u8",
+    "http://183.11.239.36:808/hls/99/index.m3u8",
+    "http://221.7.49.226:50085/tsfile/live/0017_8.m3u8?key=txiptv&playlive=1&authid=0"
+   ]
+  },
+  {
+   "id": "cctv_billiards",
+   "name": "央视台球",
+   "logo": "台球",
+   "category": "体育",
+   "desc": "斯诺克/中式台球 · 赛事",
+   "tags": [
+    "体育",
+    "台球",
+    "斯诺克",
+    "体育"
+   ],
+   "featured": false,
+   "urls": [
+    "http://dassby.qqff.top:99/live/%E9%AB%98%E5%B0%94%E5%A4%AB%E7%BD%91%E7%90%83/index.m3u8",
+    "http://183.11.239.36:808/hls/73/index.m3u8",
+    "http://47.97.252.137:8088/daili/ystq.m3u8?line=0",
+    "http://206.187.210.30/sf/yt.php?l=0&type=play&id=ystq"
+   ]
+  },
+  {
+   "id": "fyfootball",
+   "name": "风云足球",
+   "logo": "足球",
+   "category": "体育",
+   "desc": "风云足球 · 绿茵赛事",
+   "tags": [
+    "体育",
+    "足球",
+    "风云",
+    "体育"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.76.248.139/live/bfgd/4200000225.m3u8",
+    "http://183.11.239.36:808/hls/133/index.m3u8",
+    "http://173.208.212.130:8181/720p/fyzq.m3u8",
+    "http://38.75.136.137:98/gslb/dsdqpub/fyzq.m3u8?auth=testpub"
+   ]
+  },
+  {
+   "id": "golf",
+   "name": "高尔夫网球",
+   "logo": "高网",
+   "category": "体育",
+   "desc": "高尔夫/网球 · 职业赛事",
+   "tags": [
+    "体育",
+    "高尔夫",
+    "网球",
+    "体育"
+   ],
+   "featured": false,
+   "urls": [
+    "http://47.97.252.137:8088/daili/gefwq.m3u8?line=0",
+    "http://173.208.212.130:8181/1080p/gefwq.m3u8"
+   ]
+  },
+  {
+   "id": "wuxing",
+   "name": "五星体育",
+   "logo": "五星",
+   "category": "体育",
+   "desc": "上海五星体育 · 赛事资讯",
+   "tags": [
+    "体育",
+    "上海",
+    "五星",
+    "体育"
+   ],
+   "featured": false,
+   "urls": [
+    "http://180.165.12.42:50001/tsfile/live/0001_41.m3u8?key=txiptv&playlive=1&authid=0"
+   ]
+  },
+  {
+   "id": "jinbao",
+   "name": "劲爆体育",
+   "logo": "劲爆",
+   "category": "体育",
+   "desc": "劲爆体育 · 篮球/综合",
+   "tags": [
+    "体育",
+    "篮球",
+    "劲爆",
+    "体育"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.238.94.82:9901/tsfile/live/1086_1.m3u8",
+    "http://120.238.84.45:9901/tsfile/live/1105_1.m3u8?key=txiptv&playlive=1&authid=0"
+   ]
+  },
+  {
+   "id": "gdsports",
+   "name": "广东体育",
+   "logo": "广体",
+   "category": "体育",
+   "desc": "广东体育 · 足球/篮球",
+   "tags": [
+    "体育",
+    "广东",
+    "足球",
+    "体育"
+   ],
+   "featured": false,
+   "urls": [
+    "http://112.92.129.96:9898/hls/5/index.m3u8",
+    "http://xhyx.gz.cn:1698/hls/4/index.m3u8",
+    "http://116.77.33.98:44330/tsfile/live/1004_1.m3u8?key=txiptv&playlive=0&authid=0",
+    "http://cdn5.163189.xyz/163189/gdty"
+   ]
+  },
+  {
+   "id": "lnsports",
+   "name": "辽宁体育",
+   "logo": "辽体",
+   "category": "体育",
+   "desc": "辽宁体育 · 赛事/健身",
+   "tags": [
+    "体育",
+    "辽宁",
+    "赛事",
+    "体育"
+   ],
+   "featured": false,
+   "urls": [
+    "http://dassby.qqff.top:99/live/%E8%BE%BD%E5%AE%81%E4%BD%93%E8%82%B2/index.m3u8",
+    "http://120.76.248.139/live/bfgd/4200000611.m3u8"
+   ]
+  },
+  {
+   "id": "mlfootball",
+   "name": "魅力足球",
+   "logo": "魅足",
+   "category": "体育",
+   "desc": "魅力足球 · 足球世界",
+   "tags": [
+    "体育",
+    "足球",
+    "体育"
+   ],
+   "featured": false,
+   "urls": [
+    "http://dassby.qqff.top:99/live/%E5%BF%AB%E4%B9%90%E5%9E%82%E9%92%93/index.m3u8"
+   ]
+  },
+  {
+   "id": "gzcom",
+   "name": "广州综合",
+   "logo": "广州",
+   "category": "地方",
+   "desc": "广州综合 · 城市资讯",
+   "tags": [
+    "广州",
+    "综合",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://tencentplay.gztv.com/live/zonghes.m3u8?txSecret=c8dbe86d6f86eb1a21999ab479fd5667&txTime=18d3c4690e8",
+    "https://tencentplaybusiness.gztv.com/live/zonghes.m3u8",
+    "https://tencentplaygzrb01.gztv.com/live/zonghes.m3u8",
+    "https://tencentplaygsm.gztv.com/live/zonghes.m3u8?txTime=65797c44&amp%3BtxSecret=7e4590b2320037d7ce49ce9eac2dd6c0"
+   ]
+  },
+  {
+   "id": "gznews",
+   "name": "广州新闻",
+   "logo": "广新",
+   "category": "地方",
+   "desc": "广州新闻 · 民生资讯",
+   "tags": [
+    "广州",
+    "新闻",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://tencentplay.gztv.com/live/xinwen.m3u8?txSecret=d2c2db0b598c02ec1b5623728434d367&txTime=18d57929bd3",
+    "http://xhyx.gz.cn:1698/hls/6/index.m3u8",
+    "https://tencentplaybusiness.gztv.com/live/xinwen.m3u8",
+    "https://tencentplaywebsite.gztv.com/live/xinwen.m3u8?txSecret=c53d0e4d014632321a8e0efd6abecda4&txTime=193108637cb"
+   ]
+  },
+  {
+   "id": "gdzh",
+   "name": "广东珠江",
+   "logo": "珠江",
+   "category": "地方",
+   "desc": "广东珠江 · 民生/剧场",
+   "tags": [
+    "广东",
+    "珠江",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://112.92.129.96:9898/hls/2/index.m3u8",
+    "http://xhyx.gz.cn:1698/hls/26/index.m3u8",
+    "http://r.jdshipin.com/sE5vO",
+    "https://2.fast.hidns.vip/163189/gdzj"
+   ]
+  },
+  {
+   "id": "gdms",
+   "name": "广东民生",
+   "logo": "民生",
+   "category": "地方",
+   "desc": "广东民生 · 百姓生活",
+   "tags": [
+    "广东",
+    "民生",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://112.92.129.96:9898/hls/3/index.m3u8",
+    "http://xhyx.gz.cn:1698/hls/62/index.m3u8",
+    "http://116.77.33.98:44330/tsfile/live/1005_1.m3u8?key=txiptv&playlive=0&authid=0",
+    "http://38.75.136.137:98/gslb/dsdqpub/gdgg.m3u8?auth=testpub"
+   ]
+  },
+  {
+   "id": "gdjj",
+   "name": "经济科教",
+   "logo": "经教",
+   "category": "地方",
+   "desc": "广东经济科教 · 财经/教育",
+   "tags": [
+    "广东",
+    "经济",
+    "科教",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://120.198.95.220:9901/tsfile/live/1069_1.m3u8?key=txiptv&playlive=1&down=1",
+    "http://120.198.95.220:9901/tsfile/live/1011_1.m3u8?key=txiptv&playlive=1&down=1"
+   ]
+  },
+  {
+   "id": "zjnews",
+   "name": "浙江新闻",
+   "logo": "浙新",
+   "category": "地方",
+   "desc": "浙江新闻 · 公共资讯",
+   "tags": [
+    "浙江",
+    "新闻",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel007/720p.m3u8",
+    "http://ali-vl.cztv.com/channels/lantian/channel007/360p.m3u8",
+    "http://ali-m-l.cztv.com/channels/lantian/channel07/720p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel007/1080p.m3u8?"
+   ]
+  },
+  {
+   "id": "zjms",
+   "name": "浙江民生",
+   "logo": "浙民",
+   "category": "地方",
+   "desc": "浙江民生 · 百姓生活",
+   "tags": [
+    "浙江",
+    "民生",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel06/1080p.m3u8",
+    "http://ali-m-l.cztv.com/channels/lantian/channel06/720p.m3u8",
+    "http://ali-m-l.cztv.com/channels/lantian/channel006/1080p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel006/1080p.m3u8?"
+   ]
+  },
+  {
+   "id": "zjjj",
+   "name": "浙江经济生活",
+   "logo": "浙经",
+   "category": "地方",
+   "desc": "浙江经济生活 · 财富/生活",
+   "tags": [
+    "浙江",
+    "经济",
+    "生活",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel03/1080p.m3u8",
+    "http://ali-vl.cztv.com/channels/lantian/channel003/360p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel003/1080p.m3u8"
+   ]
+  },
+  {
+   "id": "zjgjm",
+   "name": "浙江国际",
+   "logo": "浙国",
+   "category": "地方",
+   "desc": "浙江国际 · 对外传播",
+   "tags": [
+    "浙江",
+    "国际",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-m-l.cztv.com/channels/lantian/channel010/1080p.m3u8",
+    "http://ali-vl.cztv.com/channels/lantian/channel010/360p.m3u8",
+    "http://ali-m-l.cztv.com/channels/lantian/channel010/720p.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel010/1080p.m3u8?"
+   ]
+  },
+  {
+   "id": "zjqj",
+   "name": "浙江钱江都市",
+   "logo": "钱江",
+   "category": "地方",
+   "desc": "钱江都市 · 城市生活",
+   "tags": [
+    "浙江",
+    "钱江",
+    "都市",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://ali-xwl.cztv.com/live/channel02720Plxw.m3u8",
+    "https://ali-m-l.cztv.com/channels/lantian/channel002/1080p.m3u8",
+    "http://ali-xwl.cztv.com/live/channel021080Plxw.m3u8"
+   ]
+  },
+  {
+   "id": "sznews",
+   "name": "苏州新闻综合",
+   "logo": "苏州",
+   "category": "地方",
+   "desc": "苏州新闻综合 · 姑苏资讯",
+   "tags": [
+    "苏州",
+    "新闻",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "https://live-auth.51kandianshi.com/szgd/csztv1.m3u8"
+   ]
+  },
+  {
+   "id": "szwh",
+   "name": "苏州文化生活",
+   "logo": "苏文",
+   "category": "地方",
+   "desc": "苏州文化生活 · 人文江南",
+   "tags": [
+    "苏州",
+    "文化",
+    "生活",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "https://live-auth.51kandianshi.com/szgd/csztv3.m3u8"
+   ]
+  },
+  {
+   "id": "njnews",
+   "name": "南京新闻综合",
+   "logo": "南京",
+   "category": "地方",
+   "desc": "南京新闻综合 · 金陵资讯",
+   "tags": [
+    "南京",
+    "新闻",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://nklive.nbs.cn/hls/d511bc9d-a694-4453-b3a2-4fc842cc97a1/index.m3u8"
+   ]
+  },
+  {
+   "id": "nnsh",
+   "name": "南宁都市生活",
+   "logo": "南宁",
+   "category": "地方",
+   "desc": "南宁都市生活 · 绿城生活",
+   "tags": [
+    "南宁",
+    "都市",
+    "生活",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://615bbf179ba53515dccad7b1da5d1ad9.livehwc3.cn/hls.nntv.cn/nnlive/WLSH_24.m3u8?sub_m3u8=true&edge_slice=true&user_session_id=2598844eaee8a4265e706fc14b3fc11d"
+   ]
+  },
+  {
+   "id": "fzsh",
+   "name": "福州生活",
+   "logo": "福州",
+   "category": "地方",
+   "desc": "福州生活 · 有福之州",
+   "tags": [
+    "福州",
+    "生活",
+    "地方",
+    "地方"
+   ],
+   "featured": false,
+   "urls": [
+    "http://live.zohi.tv:80/video/s10001-fztv-3/index.m3u8"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 每次生成 APK 自动叠加版本号：versionCode +1，versionName 最后一段 +1（记录在 rootProject/version.properties）。
+def versionFile = rootProject.file('version.properties')
+def versionProps = new Properties()
+if (versionFile.exists()) {
+    versionFile.withInputStream { versionProps.load(it) }
+}
+def vCode = (versionProps.getProperty('versionCode', '0')).toInteger()
+def vName = versionProps.getProperty('versionName', '1.0.0')
+def buildsApk = gradle.startParameter.taskNames.any { String t ->
+    def n = t.toLowerCase()
+    n.contains('assemble') || n.contains('package') || n == 'build'
+}
+if (buildsApk) {
+    vCode = vCode + 1
+    def parts = vName.tokenize('.').findAll { it ==~ /\d+/ }*.toInteger()
+    while (parts.size() < 3) parts << 0
+    parts[parts.size() - 1] = parts[parts.size() - 1] + 1
+    vName = parts.join('.')
+    versionFile.text = "versionCode=${vCode}\nversionName=${vName}\n"
+}
+
+android {
+    namespace 'com.livetv.app'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.livetv.app'
+        minSdk 23
+        targetSdk 34
+        versionCode vCode
+        versionName vName
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.0'
+    implementation 'androidx.media3:media3-exoplayer:1.11.2'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.2'
+    implementation 'androidx.media3:media3-ui:1.11.2'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+}

@@ -1,0 +1,115 @@
+package com.livetv.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** Persistent playback preferences shown in 设置. */
+public class PlaybackPrefs {
+    private static final String FILE = "livetv_settings";
+    private static final String K_ASPECT = "aspect";
+    private static final String K_DECODER = "decoder";
+    private static final String K_BUFFER = "buffer";
+    private static final String K_FAILOVER = "failover";
+    private static final String K_LAST_CHANNEL = "last_channel";
+    private static final String K_LAST_TAB = "last_tab";
+
+    public static final String[] ASPECT_LABELS = {"自适应 (16:9)", "铺满屏幕", "裁切铺满"};
+    public static final String[] DECODER_LABELS = {"自动 · 硬解优先", "兼容 · 软解优先"};
+    public static final String[] BUFFER_LABELS = {"快速起播", "标准", "流畅优先"};
+
+    private final SharedPreferences sp;
+
+    public PlaybackPrefs(Context c) {
+        sp = c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    public int getAspect() {
+        return clamp(sp.getInt(K_ASPECT, 0), 0, 2);
+    }
+
+    public void setAspect(int v) {
+        sp.edit().putInt(K_ASPECT, clamp(v, 0, 2)).apply();
+    }
+
+    public int getDecoder() {
+        return clamp(sp.getInt(K_DECODER, 0), 0, 1);
+    }
+
+    public void setDecoder(int v) {
+        sp.edit().putInt(K_DECODER, clamp(v, 0, 1)).apply();
+    }
+
+    public int getBuffer() {
+        return clamp(sp.getInt(K_BUFFER, 1), 0, 2);
+    }
+
+    public void setBuffer(int v) {
+        sp.edit().putInt(K_BUFFER, clamp(v, 0, 2)).apply();
+    }
+
+    public boolean isAutoFailover() {
+        return sp.getBoolean(K_FAILOVER, true);
+    }
+
+    public void setAutoFailover(boolean v) {
+        sp.edit().putBoolean(K_FAILOVER, v).apply();
+    }
+
+    public String getLastChannelId() {
+        return sp.getString(K_LAST_CHANNEL, null);
+    }
+
+    public void setLastChannelId(String id) {
+        if (id != null) sp.edit().putString(K_LAST_CHANNEL, id).apply();
+    }
+
+    /** Home modes: 0 = 直播 menu, 1 = 推荐 (default after a fresh install). */
+    public int getLastTab() {
+        return sp.getInt(K_LAST_TAB, 1) == 0 ? 0 : 1;
+    }
+
+    public void setLastTab(int tab) {
+        sp.edit().putInt(K_LAST_TAB, tab == 0 ? 0 : 1).apply();
+    }
+
+    /** Resize mode for androidx.media3.ui.AspectRatioFrameLayout. */
+    public int resizeMode() {
+        switch (getAspect()) {
+            case 1:
+                return androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL;
+            case 2:
+                return androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
+            default:
+                return androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT;
+        }
+    }
+
+    public boolean isSoftwareDecoder() {
+        return getDecoder() == 1;
+    }
+
+    /** minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs */
+    public int[] bufferProfile() {
+        switch (getBuffer()) {
+            case 0:
+                return new int[]{4000, 16000, 900, 1500};
+            case 2:
+                return new int[]{15000, 60000, 3000, 5000};
+            default:
+                return new int[]{8000, 35000, 1500, 2500};
+        }
+    }
+
+    public void resetDefaults() {
+        sp.edit()
+                .remove(K_ASPECT)
+                .remove(K_DECODER)
+                .remove(K_BUFFER)
+                .remove(K_FAILOVER)
+                .apply();
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+}
