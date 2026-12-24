@@ -3,20 +3,25 @@ package com.livetv.app;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -69,6 +74,13 @@ public class SearchDialog extends Dialog {
     private TextView countView;
     private TextView resHint;
     private TextView emptyView;
+    /** 搜索卡片在输入法弹出时按剩余高度收缩并上移，保证搜索框始终可见。 */
+    private FrameLayout dialogRoot;
+    private LinearLayout dialogCard;
+    private int dialogCardDesiredW, dialogCardDesiredH;
+    private boolean hasLastInsets = false;
+    private int lastInsetL, lastInsetT, lastInsetR, lastInsetB;
+    private static final String TAG = "LiveTV";
     private RecyclerView resultsView;
     private LinearLayoutManager layoutManager;
     private LinearLayout chipsRow;
@@ -148,6 +160,44 @@ public class SearchDialog extends Dialog {
         card.setClickable(true);
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(cardW, cardH, Gravity.CENTER);
         root.addView(card, clp);
+        dialogRoot = root;
+        dialogCard = card;
+        dialogCardDesiredW = cardW;
+        dialogCardDesiredH = cardH;
+        // 输入法弹出后：按 IME / 系统栏 inset 收缩卡片并居中到键盘上方，避免整窗被 ADJUST_PAN 顶出屏幕
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                    Log.w(TAG, "search insets sys=" + sys + " ime=" + ime);
+                    lastInsetL = sys.left;
+                    lastInsetT = sys.top;
+                    lastInsetR = sys.right;
+                    lastInsetB = Math.max(sys.bottom, ime.bottom);
+                } else {
+                    // Android 9/10 由窗口 ADJUST_RESIZE 负责收缩；这里只避开顶部状态栏 / 刘海
+                    lastInsetL = 0;
+                    lastInsetT = insets.getSystemWindowInsetTop();
+                    lastInsetR = 0;
+                    lastInsetB = 0;
+                }
+                hasLastInsets = true;
+                applyCardLayout(lastInsetL, lastInsetT, lastInsetR, lastInsetB);
+                return insets;
+            }
+        });
+        // 弹窗首次显示时根布局 height 可能还是旧值：布局尺寸变化后按同一 insets 重新摆放一次
+        root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if (hasLastInsets && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) {
+                    applyCardLayout(lastInsetL, lastInsetT, lastInsetR, lastInsetB);
+                }
+            }
+        });
 
         // ---- header
         LinearLayout header = new LinearLayout(c);
@@ -368,14 +418,7 @@ public class SearchDialog extends Dialog {
 
         Window w = getWindow();
         if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            WindowManager.LayoutParams attrs = w.getAttributes();
-            attrs.dimAmount = 0.72f;
-            w.setAttributes(attrs);
-            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
+            configureWindow(w);
         }
 
         activeKeyword = null;
@@ -383,12 +426,110 @@ public class SearchDialog extends Dialog {
         runQuery(false);
     }
 
+    /**
+     * 按系统栏 / 输入法 inset 重新摆放搜索卡片：始终水平居中、垂直位于状态栏与键盘之间，
+     * 高度不足时优先压缩结果列表（卡片内 result 区域权重为 1），保证顶部标题、搜索框与筛选 chips 可见。
+     */
+    private void applyCardLayout(int left, int top, int right, int bottom) {
+        if (dialogRoot == null || dialogCard == null) return;
+        Context c = getContext();
+        DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        int rw = dialogRoot.getWidth() > 0 ? dialogRoot.getWidth() : dm.widthPixels;
+        int rh = dialogRoot.getHeight() > 0 ? dialogRoot.getHeight() : dm.heightPixels;
+        int mh = Ui.dp(c, 8);
+        int mv = Ui.dp(c, 8);
+        int availW = rw - left - right - 2 * mh;
+        int availH = rh - top - bottom - 2 * mv;
+        if (availW <= 0 || availH <= 0) return;
+        int w = Math.min(dialogCardDesiredW, availW);
+        int h = Math.min(dialogCardDesiredH, availH);
+        if (!(dialogCard.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) dialogCard.getLayoutParams();
+        int ml = left + mh, mr = right + mh;
+        // 显式 TOP + 计算居中偏移：比依赖 FrameLayout 的 CENTER + 上下 margin 更可控，避免键盘弹出或布局抖动时卡片被顶出屏幕
+        int mt = top + mv + Math.max(0, availH - h) / 2;
+        if (lp.width == w && lp.height == h && lp.leftMargin == ml && lp.rightMargin == mr
+                && lp.topMargin == mt && lp.bottomMargin == 0
+                && lp.gravity == (Gravity.TOP | Gravity.CENTER_HORIZONTAL)) {
+            return;
+        }
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.width = w;
+        lp.height = h;
+        lp.leftMargin = ml;
+        lp.rightMargin = mr;
+        lp.topMargin = mt;
+        lp.bottomMargin = 0;
+        dialogCard.setLayoutParams(lp);
+        Log.w(TAG, "search layout in root=" + rw + "x" + rh + " insets=" + left + "," + top + "," + right + "," + bottom
+                + " -> card=" + w + "x" + h + " top=" + mt);
+        dialogCard.post(new Runnable() {
+            @Override
+            public void run() {
+                if (dialogCard == null || dialogRoot == null) return;
+                int[] loc = new int[2];
+                dialogCard.getLocationOnScreen(loc);
+                Log.w(TAG, "search layout out rootH=" + dialogRoot.getHeight() + " cardTop=" + dialogCard.getTop()
+                        + " cardH=" + dialogCard.getHeight() + " cardBottom=" + dialogCard.getBottom()
+                        + " screenY=" + loc[1]);
+            }
+        });
+    }
+
+    /** 搜索弹窗自身也走沉浸式全屏：隐藏状态栏 / 导航栏，键盘弹出时状态栏不再突然出现，内容区由 IME inset 自行避让。 */
+    private void configureWindow(Window w) {
+        if (w == null) return;
+        w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
+                | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        WindowManager.LayoutParams attrs = w.getAttributes();
+        attrs.dimAmount = 0.72f;
+        if (Build.VERSION.SDK_INT >= 28) {
+            attrs.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            attrs.setFitInsetsTypes(0);
+            w.setDecorFitsSystemWindows(false);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        } else {
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        w.setAttributes(attrs);
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            w.setStatusBarContrastEnforced(false);
+            w.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController ctl = w.getInsetsController();
+            if (ctl != null) {
+                ctl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                ctl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
     @Override
     public void show() {
         super.show();
-        Window w = getWindow();
+        final Window w = getWindow();
         if (w != null) {
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            configureWindow(w);
         }
         editText.post(new Runnable() {
             @Override
@@ -396,6 +537,17 @@ public class SearchDialog extends Dialog {
                 editText.requestFocus();
             }
         });
+        if (dialogRoot != null) {
+            dialogRoot.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (dialogRoot == null) return;
+                    dialogRoot.requestApplyInsets();
+                    Window ww = getWindow();
+                    if (ww != null) configureWindow(ww);
+                }
+            });
+        }
     }
 
     @Override

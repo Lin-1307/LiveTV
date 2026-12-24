@@ -12,6 +12,11 @@ public class PlaybackPrefs {
     private static final String K_FAILOVER = "failover";
     private static final String K_LAST_CHANNEL = "last_channel";
     private static final String K_LAST_TAB = "last_tab";
+    private static final String K_SPEED = "play_speed";
+
+    /** 影视播放倍速档位（默认 1.0x 原速）。 */
+    public static final float[] SPEED_VALUES = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
+    public static final String[] SPEED_LABELS = {"0.5x · 慢放", "0.75x", "1.0x · 原速", "1.25x", "1.5x", "2.0x", "3.0x"};
 
     public static final String[] ASPECT_LABELS = {"自适应 (16:9)", "铺满屏幕", "裁切铺满"};
     public static final String[] DECODER_LABELS = {"自动 · 硬解优先", "兼容 · 软解优先"};
@@ -72,6 +77,26 @@ public class PlaybackPrefs {
         sp.edit().putInt(K_LAST_TAB, tab == 0 ? 0 : 1).apply();
     }
 
+    /** 影视播放倍速（只接受 SPEED_VALUES 中的档位，默认 1.0x）。 */
+    public float getSpeed() {
+        float v = sp.getFloat(K_SPEED, 1.0f);
+        for (float s : SPEED_VALUES) {
+            if (Math.abs(s - v) < 0.001f) return s;
+        }
+        return 1.0f;
+    }
+
+    public void setSpeed(float v) {
+        float pick = 1.0f;
+        for (float s : SPEED_VALUES) {
+            if (Math.abs(s - v) < 0.001f) {
+                pick = s;
+                break;
+            }
+        }
+        sp.edit().putFloat(K_SPEED, pick).apply();
+    }
+
     /** Resize mode for androidx.media3.ui.AspectRatioFrameLayout. */
     public int resizeMode() {
         switch (getAspect()) {
@@ -106,6 +131,7 @@ public class PlaybackPrefs {
                 .remove(K_DECODER)
                 .remove(K_BUFFER)
                 .remove(K_FAILOVER)
+                .remove(K_SPEED)
                 .apply();
     }
 

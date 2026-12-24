@@ -83,6 +83,7 @@ public class PlayerActivity extends Activity {
     private boolean numberActive = false;
     private boolean compact = false;
     private GestureDetector gestures;
+    private PhoneGestureHelper phoneGestures;
 
     // ---- notch / punch-hole / gesture-bar safe area (video stays full-bleed behind system UI)
     private View rootView;
@@ -241,6 +242,7 @@ public class PlayerActivity extends Activity {
         handler.removeCallbacks(speedRunnable);
         numberActive = false;
         numberBox.setVisibility(View.GONE);
+        if (phoneGestures != null) phoneGestures.dismiss();
         if (controller != null) {
             controller.release();
             controller = null;
@@ -318,9 +320,36 @@ public class PlayerActivity extends Activity {
                 return false;
             }
         });
+        // 手机横屏全屏手势：左半屏上下=亮度、右半屏上下=音量；直播没有进度条，水平滑动仍交给原逻辑换台
+        phoneGestures = new PhoneGestureHelper(this, root, false, new PhoneGestureHelper.Callbacks() {
+            @Override
+            public boolean gesturesEnabled() {
+                return !numberActive && controller != null && state != PlayerController.State.ERROR;
+            }
+
+            @Override
+            public boolean allowSeek() {
+                return false;
+            }
+
+            @Override
+            public long currentPositionMs() {
+                return 0L;
+            }
+
+            @Override
+            public long durationMs() {
+                return 0L;
+            }
+
+            @Override
+            public void onSeekCommit(long targetMs, int deltaMs) {
+            }
+        });
         root.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
+                if (phoneGestures != null && phoneGestures.onTouchEvent(event)) return true;
                 gestures.onTouchEvent(event);
                 return true;
             }

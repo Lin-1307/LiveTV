@@ -114,7 +114,7 @@ public class VodPlayerActivity extends Activity {
     private LinearLayout topBar, bottomBar;
     private TextView topTitle, topStatus, topClock, topProgressText, fullscreenBtn, pauseBtn;
     private ProgressBar progressBar;
-    private TextView timeCur, timeDur, bottomEp, bottomHints, qualityBtn;
+    private TextView timeCur, timeDur, bottomEp, bottomHints, qualityBtn, speedBtn;
     private LinearLayout loadingBox;
     private ProgressBar loadingSpinner;
     private TextView loadingText;
@@ -147,6 +147,21 @@ public class VodPlayerActivity extends Activity {
     private long scrubStartWall = 0;
     private int panelSpan = 7;
     private GestureDetector gestures;
+    private PhoneGestureHelper phoneGestures;
+    /** 当前播放倍速（持久化在 PlaybackPrefs，默认 1.0x）。 */
+    private float playbackSpeed = 1.0f;
+    /** 暂停时继续缓冲的诊断日志游标。 */
+    private long pausedBufLast = -1L;
+    private long pausedLogAt = 0L;
+    /** 电视遥控器长按 MENU 打开倍速面板（短按仍打开清晰度）。 */
+    private boolean menuSpeedFired = false;
+    private final Runnable menuLongRunnable = new Runnable() {
+        @Override
+        public void run() {
+            menuSpeedFired = true;
+            showSpeedDialog();
+        }
+    };
 
     // ---- notch / punch-hole / gesture-bar safe area (video stays full-bleed behind system UI)
     private View rootView;
@@ -176,6 +191,7 @@ public class VodPlayerActivity extends Activity {
             getWindow().setAttributes(cutLp);
         }
         prefs = new PlaybackPrefs(this);
+        playbackSpeed = prefs.getSpeed();
         ArrayList<String> names = getIntent() == null ? null : getIntent().getStringArrayListExtra(EXTRA_EP_NAMES);
         ArrayList<String> urls = getIntent() == null ? null : getIntent().getStringArrayListExtra(EXTRA_EP_URLS);
         if (names != null) epNames.addAll(names);
@@ -233,6 +249,7 @@ public class VodPlayerActivity extends Activity {
     protected void onPause() {
         abortScrub();
         handler.removeCallbacksAndMessages(null);
+        if (phoneGestures != null) phoneGestures.dismiss();
         if (epPanelVisible) {
             epPanelVisible = false;
             if (episodePanel != null) episodePanel.setVisibility(View.GONE);
@@ -408,9 +425,45 @@ public class VodPlayerActivity extends Activity {
                 return false;
             }
         });
+        // 手机横屏全屏手势：左半屏上下=亮度、右半屏上下=音量、水平=快进/快退（电视端 / 竖屏由 helper 自动停用）
+        phoneGestures = new PhoneGestureHelper(this, root, true, new PhoneGestureHelper.Callbacks() {
+            @Override
+            public boolean gesturesEnabled() {
+                return player != null && !epPanelVisible && state != ST_ERROR && state != ST_ENDED;
+            }
+
+            @Override
+            public boolean allowSeek() {
+                return player != null && state != ST_ERROR && state != ST_ENDED;
+            }
+
+            @Override
+            public long currentPositionMs() {
+                try {
+                    return player == null ? 0L : player.getCurrentPosition();
+                } catch (Throwable t) {
+                    return 0L;
+                }
+            }
+
+            @Override
+            public long durationMs() {
+                try {
+                    return player == null ? 0L : player.getDuration();
+                } catch (Throwable t) {
+                    return 0L;
+                }
+            }
+
+            @Override
+            public void onSeekCommit(long targetMs, int deltaMs) {
+                applyPhoneSeek(targetMs, deltaMs);
+            }
+        });
         root.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
+                if (phoneGestures != null && phoneGestures.onTouchEvent(event)) return true;
                 gestures.onTouchEvent(event);
                 return true;
             }
@@ -576,6 +629,26 @@ public class VodPlayerActivity extends Activity {
         bottomEp = Ui.tv(this, "", 15f, 0xFFEEF3F9, 500);
         infoRow.addView(bottomEp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // 倍速：显示当前档位，点击 / 电视长按菜单键打开选择框；播放中切换立即生效，默认 1.0x
+        speedBtn = new TextView(this);
+        speedBtn.setText("倍速 " + speedLabel(playbackSpeed));
+        speedBtn.setTextColor(0xFF9CC4FF);
+        speedBtn.setTypeface(Ui.font(this, 600));
+        speedBtn.setTextSize(13.5f);
+        speedBtn.setIncludeFontPadding(false);
+        speedBtn.setSingleLine(true);
+        speedBtn.setGravity(Gravity.CENTER);
+        speedBtn.setBackground(Ui.round(0xFF1E2A3A, 16, this));
+        speedBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        speedBtn.setFocusable(false);
+        speedBtn.setClickable(true);
+        speedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showSpeedDialog(); }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.rightMargin = Ui.dp(this, 8);
+        infoRow.addView(speedBtn, slp);
+
         // 清晰度：显示当前档位，点击 / 菜单键打开选择框（多档时默认最高档）
         qualityBtn = new TextView(this);
         qualityBtn.setText("清晰度");
@@ -596,7 +669,7 @@ public class VodPlayerActivity extends Activity {
         qlp.rightMargin = Ui.dp(this, compact ? 0 : 12);
         infoRow.addView(qualityBtn, qlp);
 
-        bottomHints = Ui.tv(this, "← → 上/下一集  ·  长按 ← → 快退/快进  ·  ↑↓ 选集  ·  OK 播放/暂停  ·  菜单键 清晰度  ·  返回 退出", 12.5f, 0xFF9FB2C8, 400);
+        bottomHints = Ui.tv(this, "← → 上/下一集  ·  长按 ← → 快退/快进  ·  ↑↓ 选集  ·  OK 播放/暂停  ·  菜单键 清晰度  ·  长按菜单键 倍速  ·  返回 退出", 12.5f, 0xFF9FB2C8, 400);
         if (compact) bottomHints.setVisibility(View.GONE);
         infoRow.addView(bottomHints);
 
@@ -932,6 +1005,21 @@ public class VodPlayerActivity extends Activity {
             updateProgressUi();
             refreshQuality();
             if (state == ST_LOADING && loadingBox.getVisibility() == View.VISIBLE) renderLoadingText();
+            if (state == ST_PAUSED && player != null) {
+                // 暂停时加载器不停：继续把缓冲拉到 maxBuffer（退出播放 onPause 释放播放器后立即停止）
+                long now = SystemClock.uptimeMillis();
+                if (now - pausedLogAt >= 2000L) {
+                    pausedLogAt = now;
+                    try {
+                        long bp = player.getBufferedPosition();
+                        long pos = player.getCurrentPosition();
+                        if (bp != pausedBufLast) {
+                            pausedBufLast = bp;
+                            Log.w(TAG, "vod paused-buffer pos=" + pos + " buffered=" + bp + " dur=" + player.getDuration());
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
             handler.postDelayed(this, 500L);
         }
     };
@@ -999,7 +1087,10 @@ public class VodPlayerActivity extends Activity {
         player.addListener(playerListener);
         player.addAnalyticsListener(analyticsListener);
         playerView.setPlayer(player);
-        Log.w(TAG, "vod player created software=" + softwareForced);
+        try {
+            player.setPlaybackSpeed(playbackSpeed);
+        } catch (Throwable ignored) {}
+        Log.w(TAG, "vod player created software=" + softwareForced + " speed=" + speedLabel(playbackSpeed));
     }
 
     private void releasePlayer() {
@@ -1292,6 +1383,20 @@ public class VodPlayerActivity extends Activity {
         }
     }
 
+    /** 手机横屏水平滑动松手：跳到 HUD 预览的目标位置，保持原来的播放 / 暂停状态不变。 */
+    private void applyPhoneSeek(long targetMs, int deltaMs) {
+        if (player == null || state == ST_ERROR || state == ST_ENDED) return;
+        try {
+            long dur = player.getDuration();
+            long target = Math.max(0L, dur > 0 ? Math.min(dur, targetMs) : targetMs);
+            player.seekTo(target);
+            Log.w(TAG, "vod phone seek target=" + target + " delta=" + deltaMs);
+            updateProgressUi();
+        } catch (Throwable t) {
+            Log.w(TAG, "vod phone seek failed", t);
+        }
+    }
+
     // ================================================================ 电视遥控器长按快退 / 快进
 
     /** 是否处于可以快退 / 快进的状态（时长已知，且不在错误 / 播完界面）。 */
@@ -1468,6 +1573,59 @@ public class VodPlayerActivity extends Activity {
         });
     }
 
+    // ================================================================ playback speed
+
+    /** 当前倍速的短标签，如 "1.0x" / "0.75x" / "1.25x"。 */
+    private static String speedLabel(float v) {
+        float rounded = Math.round(v * 100f) / 100f;
+        String num;
+        if (Math.abs(rounded - Math.round(rounded)) < 0.001f) {
+            num = String.format(Locale.ROOT, "%.1f", rounded);
+        } else {
+            num = String.format(Locale.ROOT, "%.2f", rounded);
+            if (num.endsWith("0")) num = num.substring(0, num.length() - 1);
+        }
+        return num + "x";
+    }
+
+    private void updateSpeedLabel() {
+        if (speedBtn != null) speedBtn.setText("倍速 " + speedLabel(playbackSpeed));
+    }
+
+    private void showSpeedDialog() {
+        if (player == null) return;
+        int checked = 2;
+        for (int i = 0; i < PlaybackPrefs.SPEED_VALUES.length; i++) {
+            if (Math.abs(PlaybackPrefs.SPEED_VALUES[i] - playbackSpeed) < 0.001f) {
+                checked = i;
+                break;
+            }
+        }
+        AppDialog.singleChoice(this, "播放倍速", PlaybackPrefs.SPEED_LABELS, checked, new AppDialog.OnChoice() {
+            @Override
+            public void onChoice(int which) {
+                if (which < 0 || which >= PlaybackPrefs.SPEED_VALUES.length) return;
+                applyPlaybackSpeed(PlaybackPrefs.SPEED_VALUES[which]);
+            }
+        });
+    }
+
+    private void applyPlaybackSpeed(float v) {
+        playbackSpeed = v;
+        prefs.setSpeed(v);
+        if (player != null) {
+            try {
+                player.setPlaybackSpeed(v);
+            } catch (Throwable t) {
+                Log.w(TAG, "vod setPlaybackSpeed failed", t);
+            }
+        }
+        updateSpeedLabel();
+        Log.w(TAG, "vod playback speed=" + v);
+        toast("播放倍速 " + speedLabel(v));
+        showInfo(true);
+    }
+
     private void stepEpisode(int delta) {
         if (epUrls.isEmpty()) return;
         int ni = epIndex + delta;
@@ -1531,6 +1689,24 @@ public class VodPlayerActivity extends Activity {
                 return true;
             }
             return super.dispatchKeyEvent(event);
+        }
+        // 电视遥控器 MENU：短按（抬起时）打开清晰度，长按（520ms）打开播放倍速
+        if (!compact && code == KeyEvent.KEYCODE_MENU) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) {
+                    menuSpeedFired = false;
+                    handler.removeCallbacks(menuLongRunnable);
+                    handler.postDelayed(menuLongRunnable, 520L);
+                }
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                handler.removeCallbacks(menuLongRunnable);
+                if (!menuSpeedFired) showQualityDialog();
+                menuSpeedFired = false;
+                return true;
+            }
+            return true;
         }
         // 电视端 ← / →：短按（松开时）上一集 / 下一集；长按快退 / 快进，松开后从目标位置继续播放
         if (!compact && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
