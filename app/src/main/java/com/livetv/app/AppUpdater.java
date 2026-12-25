@@ -2,7 +2,6 @@ package com.livetv.app;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -31,8 +30,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * GitHub Releases 自更新：检查仓库最新 Release → 下载 .apk 资产 → 拉起系统安装器。
- * 仓库地址保存在本地偏好里（设置 → 软件更新 → 更新仓库地址），默认空。
+ * GitHub Releases 自更新：检查发布仓库最新 Release → 下载 .apk 资产 → 拉起系统安装器。
+ * 更新仓库固定为发布仓库 {@link #REPO}（Lin-1307/LiveTV），不提供自定义入口。
  */
 public final class AppUpdater {
 
@@ -48,9 +47,10 @@ public final class AppUpdater {
         void onUpdateState(int state, String message);
     }
 
+    /** 固定更新仓库（开发者发布仓库），不可在应用内自定义。 */
+    public static final String REPO = "Lin-1307/LiveTV";
+
     private static final String TAG = "LiveTV";
-    private static final String PREFS = "app_update";
-    private static final String K_REPO = "github_repo";
     private static final String UA = "YunShijie-Android";
     private static final Pattern VERSION_RE = Pattern.compile("(\\d+(?:\\.\\d+)*)");
 
@@ -62,7 +62,6 @@ public final class AppUpdater {
     }
 
     private final Context app;
-    private final SharedPreferences sp;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
 
@@ -82,7 +81,6 @@ public final class AppUpdater {
 
     private AppUpdater(Context app) {
         this.app = app;
-        this.sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     // ================================================================ state accessors (main thread)
@@ -115,12 +113,9 @@ public final class AppUpdater {
         return fmtSize(apkSize);
     }
 
+    /** 更新仓库固定为发布仓库 Lin-1307/LiveTV，忽略旧版本可能保存过的自定义仓库偏好。 */
     public String getRepo() {
-        return sp.getString(K_REPO, "");
-    }
-
-    public void setRepo(String slug) {
-        sp.edit().putString(K_REPO, slug == null ? "" : slug.trim()).apply();
+        return REPO;
     }
 
     private void notifyState() {
@@ -150,13 +145,7 @@ public final class AppUpdater {
     // ================================================================ check
 
     public void check(String installedVersion) {
-        final String slug = getRepo();
-        if (slug.isEmpty()) {
-            state = STATE_IDLE;
-            stateMessage = "尚未填写 GitHub 仓库地址";
-            notifyState();
-            return;
-        }
+        final String slug = REPO;
         if (state == STATE_CHECKING || state == STATE_DOWNLOADING) return;
         final String cur = installedVersion == null ? "" : installedVersion;
         final int token = ++opToken;
@@ -468,34 +457,6 @@ public final class AppUpdater {
     }
 
     // ================================================================ helpers
-
-    /** 把用户输入整理成 owner/repo；无法识别时返回空串。 */
-    public static String normalizeRepo(String raw) {
-        if (raw == null) return "";
-        String s = raw.trim();
-        if (s.isEmpty()) return "";
-        s = s.replaceAll("\\s+", "");
-        String lower = s.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("http://") || lower.startsWith("https://")) {
-            try {
-                s = new URL(s).getPath();
-            } catch (Throwable t) {
-                return "";
-            }
-        }
-        s = s.replaceAll("^github\\.com/", "").replaceAll("^/+", "");
-        int q = s.indexOf('?');
-        if (q >= 0) s = s.substring(0, q);
-        int h = s.indexOf('#');
-        if (h >= 0) s = s.substring(0, h);
-        String[] parts = s.split("/");
-        if (parts.length < 2) return "";
-        String owner = parts[0];
-        String repo = parts[1];
-        if (repo.endsWith(".git")) repo = repo.substring(0, repo.length() - 4);
-        if (!owner.matches("[A-Za-z0-9_.-]+") || !repo.matches("[A-Za-z0-9_.-]+")) return "";
-        return owner + "/" + repo;
-    }
 
     /** 从 Tag 提取版本号：v1.0.9 / 1.0.10-beta → 1.0.9 / 1.0.10。 */
     static String cleanVersion(String tag) {

@@ -155,7 +155,7 @@ public class LiveTabView extends LinearLayout {
 
         listPanel = new LinearLayout(c);
         listPanel.setOrientation(VERTICAL);
-        listPanel.setBackground(Ui.roundStroke(Ui.PANEL, 24, 0x0DFFFFFF, 1f, c));
+        listPanel.setBackground(Ui.roundStroke(Ui.PANEL, 24, AppTheme.c(0x0DFFFFFF), 1f, c));
         listPanel.setPadding(Ui.dp(c, 12), Ui.dp(c, 18), Ui.dp(c, 12), Ui.dp(c, 10));
         LayoutParams llp = new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f);
         addView(listPanel, llp);
@@ -246,7 +246,7 @@ public class LiveTabView extends LinearLayout {
 
         // --- video region
         FrameLayout videoBox = new FrameLayout(c);
-        videoBox.setBackgroundColor(0xFF0C0D10);
+        videoBox.setBackgroundColor(AppTheme.c(0xFF0C0D10));
         LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
         inner.addView(videoBox, vblp);
 
@@ -264,23 +264,23 @@ public class LiveTabView extends LinearLayout {
 
         logoBig = new TextView(c);
         logoBig.setGravity(Gravity.CENTER);
-        logoBig.setTextColor(0xFFB3C7E5);
+        logoBig.setTextColor(AppTheme.c(0xFFB3C7E5));
         logoBig.setTypeface(Ui.font(c, 700));
         logoBig.setTextSize(50f);
         logoBig.setIncludeFontPadding(false);
         logoBig.setSingleLine(true);
-        logoBig.setShadowLayer(18f, 0f, 0f, 0x553BA6FF);
+        logoBig.setShadowLayer(18f, 0f, 0f, AppTheme.c(0x553BA6FF));
         placeholder.addView(logoBig, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         placeholderTitle = new TextView(c);
         placeholderTitle.setGravity(Gravity.CENTER);
-        placeholderTitle.setTextColor(0xFFCBD5E1);
+        placeholderTitle.setTextColor(AppTheme.c(0xFFCBD5E1));
         placeholderTitle.setTypeface(Ui.font(c, 500));
         placeholderTitle.setTextSize(15.5f);
         placeholderTitle.setIncludeFontPadding(false);
         placeholderTitle.setSingleLine(true);
         placeholderTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        placeholderTitle.setBackground(Ui.round(0x80000000, 30, c));
+        placeholderTitle.setBackground(Ui.round(AppTheme.c(0x80000000), 30, c));
         placeholderTitle.setPadding(Ui.dp(c, 18), Ui.dp(c, 7), Ui.dp(c, 18), Ui.dp(c, 7));
         LinearLayout.LayoutParams ptlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         ptlp.topMargin = Ui.dp(c, 12);
@@ -296,12 +296,12 @@ public class LiveTabView extends LinearLayout {
         progress = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         progress.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
-        progress.setProgressBackgroundTintList(ColorStateList.valueOf(0x26FFFFFF));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(AppTheme.c(0x26FFFFFF)));
         barWrap.addView(progress, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 4), Gravity.CENTER));
 
         placeholderSub = new TextView(c);
         placeholderSub.setGravity(Gravity.CENTER);
-        placeholderSub.setTextColor(0xFF8B9EB5);
+        placeholderSub.setTextColor(AppTheme.c(0xFF8B9EB5));
         placeholderSub.setTypeface(Ui.font(c, 400));
         placeholderSub.setTextSize(12.5f);
         placeholderSub.setIncludeFontPadding(false);
@@ -323,8 +323,8 @@ public class LiveTabView extends LinearLayout {
 
         infoIcon = new TextView(c);
         infoIcon.setGravity(Gravity.CENTER);
-        infoIcon.setBackground(Ui.round(0xFF1E293B, 12, c));
-        infoIcon.setTextColor(0xFF8BB0E0);
+        infoIcon.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 12, c));
+        infoIcon.setTextColor(AppTheme.c(0xFF8BB0E0));
         infoIcon.setTypeface(Ui.font(c, 700));
         infoIcon.setTextSize(16f);
         infoIcon.setIncludeFontPadding(false);
@@ -337,22 +337,22 @@ public class LiveTabView extends LinearLayout {
         tclp.leftMargin = Ui.dp(c, 13);
         infoBar.addView(textCol, tclp);
 
-        infoName = Ui.tv(c, "", 15.5f, 0xFFFFFFFF, 600);
+        infoName = Ui.tv(c, "", 15.5f, AppTheme.ink(), 600);
         textCol.addView(infoName, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        infoStatus = Ui.tv(c, "", 12.5f, 0xFF8B9EB5, 400);
+        infoStatus = Ui.tv(c, "", 12.5f, AppTheme.c(0xFF8B9EB5), 400);
         LinearLayout.LayoutParams islp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         islp.topMargin = Ui.dp(c, 4);
         textCol.addView(infoStatus, islp);
 
         infoTime = new TextView(c);
-        infoTime.setTextColor(0xFFB0C1D6);
+        infoTime.setTextColor(AppTheme.c(0xFFB0C1D6));
         infoTime.setTypeface(Ui.font(c, 500));
         infoTime.setTextSize(13f);
         infoTime.setIncludeFontPadding(false);
         infoTime.setSingleLine(true);
         infoTime.setGravity(Gravity.CENTER);
-        infoTime.setBackground(Ui.round(0xFF1E2530, 20, c));
+        infoTime.setBackground(Ui.round(AppTheme.c(0xFF1E2530), 20, c));
         infoTime.setPadding(Ui.dp(c, 15), Ui.dp(c, 7), Ui.dp(c, 15), Ui.dp(c, 7));
         LinearLayout.LayoutParams itlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         itlp.leftMargin = Ui.dp(c, 10);
@@ -366,7 +366,7 @@ public class LiveTabView extends LinearLayout {
         fullscreenBtn.setTypeface(Ui.font(c, 600));
         fullscreenBtn.setIncludeFontPadding(false);
         fullscreenBtn.setSingleLine(true);
-        fullscreenBtn.setTextColor(Ui.interactiveTextColor(0xFFE8EDF5, 0xFFFFFFFF));
+        fullscreenBtn.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFE8EDF5), 0xFFFFFFFF));
         fullscreenBtn.setBackground(Ui.chipBg(c));
         fullscreenBtn.setPadding(Ui.dp(c, 18), Ui.dp(c, 10), Ui.dp(c, 18), Ui.dp(c, 10));
         fullscreenBtn.setMinHeight(Ui.dp(c, 44));
@@ -412,16 +412,16 @@ public class LiveTabView extends LinearLayout {
             if (i < GUIDE_COUNT - 1) clp.rightMargin = Ui.dp(c, 12);
             guideRow.addView(card, clp);
 
-            TextView time = Ui.tv(c, "00:00", 11f, 0xFF92A5BC, 500);
+            TextView time = Ui.tv(c, "00:00", 11f, AppTheme.c(0xFF92A5BC), 500);
             time.setLetterSpacing(0.03f);
             card.addView(time, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-            TextView title = Ui.tv(c, "精彩节目", 14.5f, 0xFFE3EAF2, 600);
+            TextView title = Ui.tv(c, "精彩节目", 14.5f, AppTheme.c(0xFFE3EAF2), 600);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             tlp.topMargin = Ui.dp(c, 7);
             card.addView(title, tlp);
 
-            TextView chn = Ui.tv(c, "频道", 12f, 0xFF657B93, 400);
+            TextView chn = Ui.tv(c, "频道", 12f, AppTheme.c(0xFF657B93), 400);
             LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             chlp.topMargin = Ui.dp(c, 4);
             card.addView(chn, chlp);
@@ -447,7 +447,7 @@ public class LiveTabView extends LinearLayout {
         header.setPadding(Ui.dp(c, 8), 0, Ui.dp(c, 6), 0);
         panel.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        listTitle = Ui.tv(c, "所有频道", 16f, 0xFFD6E0EB, 600);
+        listTitle = Ui.tv(c, "所有频道", 16f, AppTheme.c(0xFFD6E0EB), 600);
         listTitle.setLetterSpacing(0.01f);
         header.addView(listTitle, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
@@ -460,8 +460,8 @@ public class LiveTabView extends LinearLayout {
         filterBtn.setBackground(Ui.chipBg(c));
         filterBtn.setPadding(Ui.dp(c, 12), Ui.dp(c, 7), Ui.dp(c, 10), Ui.dp(c, 7));
         filterBtn.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
-        TextView filterLabel = Ui.tv(c, "筛选", 12.5f, 0xFF8A9BB0, 500);
-        filterLabel.setTextColor(Ui.interactiveTextColor(0xFF8A9BB0, 0xFFFFFFFF));
+        TextView filterLabel = Ui.tv(c, "筛选", 12.5f, AppTheme.c(0xFF8A9BB0), 500);
+        filterLabel.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFF8A9BB0), 0xFFFFFFFF));
         filterBtn.addView(filterLabel);
         IconView filterIcon = new IconView(c, IconView.FILTER);
         LinearLayout.LayoutParams filp = new LinearLayout.LayoutParams(Ui.dp(c, 14), Ui.dp(c, 14));
@@ -822,6 +822,16 @@ public class LiveTabView extends LinearLayout {
         return recycler;
     }
 
+    /** 聚焦频道列表第一个节目（筛选按钮按下键 / 回到列表顶部）。 */
+    private void focusFirstChannel() {
+        if (filtered.isEmpty()) {
+            previewCard.requestFocus();
+            return;
+        }
+        recycler.scrollToPosition(0);
+        focusListPosition(0);
+    }
+
     private void focusListPosition(final int pos) {
         if (pos < 0 || pos >= filtered.size()) {
             previewCard.requestFocus();
@@ -925,7 +935,8 @@ public class LiveTabView extends LinearLayout {
                     return true;
                 }
                 if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    listFocusTarget();
+                    // 从筛选按钮按下键固定落到第一个节目（频道列表首行），而不是当前正在播放的那一行
+                    focusFirstChannel();
                     return true;
                 }
                 if (code == KeyEvent.KEYCODE_DPAD_LEFT) {

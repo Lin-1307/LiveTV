@@ -16,6 +16,9 @@ public final class VodResolver {
     private static final Pattern ASSIGN = Pattern.compile(
             "(?i)(?:const|let|var)\\s+(?:vid|url|videoUrl|playUrl|source|src)\\s*=\\s*[\"']([^\"'\\s<>\\\\]+)[\"']");
 
+    private static final NetCache<String, String> CACHE = new NetCache<>(64);
+    private static final long CACHE_TTL_MS = 10 * 60_000L;
+
     /** @return a playable direct URL, or null when the page hides it behind something we cannot parse. */
     public static String resolve(String url) {
         if (url == null) return null;
@@ -23,9 +26,13 @@ public final class VodResolver {
         if (u.isEmpty()) return null;
         if (VodItem.isDirectUrl(u)) return u;
         if (!u.startsWith("http://") && !u.startsWith("https://")) return null;
+        String cached = CACHE.get(u);
+        if (cached != null) return cached;
         try {
             String html = VodApi.httpGet(u, 5500, 7000);
-            return findIn(html, u);
+            String direct = findIn(html, u);
+            if (direct != null) CACHE.put(u, direct, CACHE_TTL_MS);
+            return direct;
         } catch (Throwable t) {
             return null;
         }

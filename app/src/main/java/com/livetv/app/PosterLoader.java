@@ -35,7 +35,7 @@ public final class PosterLoader {
                 }
             };
     private static final Set<String> FAILED = Collections.synchronizedSet(new HashSet<String>());
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(6);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Context appCtx;
 
@@ -87,6 +87,7 @@ public final class PosterLoader {
 
     private static Bitmap download(String u) {
         HttpURLConnection conn = null;
+        boolean reusable = false;
         try {
             URL url = new URL(u.replace(" ", "%20"));
             conn = (HttpURLConnection) url.openConnection();
@@ -108,6 +109,7 @@ public final class PosterLoader {
                 bos.write(buf, 0, n);
             }
             in.close();
+            reusable = total <= 10 * 1024 * 1024;
             byte[] data = bos.toByteArray();
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
@@ -122,7 +124,8 @@ public final class PosterLoader {
         } catch (Throwable t) {
             return null;
         } finally {
-            if (conn != null) conn.disconnect();
+            // 成功读完并关闭输入流后不断开连接，让系统连接池复用 keep-alive 连接加载后续海报
+            if (conn != null && !reusable) conn.disconnect();
         }
     }
 

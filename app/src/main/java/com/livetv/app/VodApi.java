@@ -28,7 +28,33 @@ public final class VodApi {
             "Mozilla/5.0 (Linux; Android 9; HQH2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
     private static final int MAX_BYTES = 8 * 1024 * 1024;
 
+    // ---- 网络层短时缓存（内存 LRU + TTL）：减少重复分页 / 详情 / 检索请求，弱网 / 慢源下立即出结果
+    private static final NetCache<String, Object> PAGE_CACHE = new NetCache<>(96);
+    private static final NetCache<String, Object> CLASS_CACHE = new NetCache<>(48);
+    private static final NetCache<String, Object> DETAIL_CACHE = new NetCache<>(96);
+    private static final NetCache<String, Object> SEARCH_CACHE = new NetCache<>(160);
+    private static final Object NEGATIVE = new Object();
+    private static final long PAGE_TTL_MS = 60_000L;
+    private static final long CLASS_TTL_MS = 10 * 60_000L;
+    private static final long DETAIL_TTL_MS = 10 * 60_000L;
+    private static final long SEARCH_TTL_MS = 5 * 60_000L;
+    private static final long SEARCH_FAIL_TTL_MS = 15_000L;
+
     private VodApi() {}
+
+    /** 清空分页 / 分类缓存（用户主动刷新采集源时调用，保证拿到最新数据）。 */
+    public static void clearPageCache() {
+        PAGE_CACHE.clear();
+        CLASS_CACHE.clear();
+    }
+
+    /** 清空全部缓存（刷新采集源配置 / 切换源列表时调用）。 */
+    public static void clearAllCaches() {
+        PAGE_CACHE.clear();
+        CLASS_CACHE.clear();
+        DETAIL_CACHE.clear();
+        SEARCH_CACHE.clear();
+    }
 
     public static class VodClass {
         public final String id;
@@ -55,6 +81,7 @@ public final class VodApi {
         String current = url;
         for (int redirect = 0; redirect < 5; redirect++) {
             HttpURLConnection conn = null;
+            boolean reusable = false;
             try {
                 URL u = new URL(current);
                 conn = (HttpURLConnection) u.openConnection();
@@ -65,7 +92,8 @@ public final class VodApi {
                 conn.setRequestProperty("User-Agent", UA);
                 conn.setRequestProperty("Accept", "application/json, text/plain, */*");
                 conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9");
-                conn.setUseCaches(false);
+                // 传输层优化：不设置 Connection: close，成功读取并关闭输入流后保留连接给系统 HTTP 连接池复用
+                // （HTTP/1.1 keep-alive）；不显式覆盖 Accept-Encoding，由 Android 透明处理 gzip 压缩响应。
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
@@ -73,19 +101,47 @@ public final class VodApi {
                     current = new URL(u, loc).toString();
                     continue;
                 }
-                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+                if (code < 200 || code >= 300) {
+                    drainQuietly(conn.getErrorStream());
+                    throw new IOException("HTTP " + code);
+                }
                 InputStream in = conn.getInputStream();
                 String enc = conn.getContentEncoding();
-                if (enc != null && enc.toLowerCase().contains("gzip")) {
+                if (enc != null && enc.toLowerCase(Locale.ROOT).contains("gzip")) {
                     in = new java.util.zip.GZIPInputStream(in);
                 }
                 byte[] raw = readAll(in, MAX_BYTES);
+                reusable = true;
                 return decode(raw, conn.getContentType());
             } finally {
-                if (conn != null) conn.disconnect();
+                if (conn != null) {
+                    if (reusable) {
+                        // 仅关闭流、不断开底层 socket，让 OkHttp/HttpURLConnection 连接池复用这条 keep-alive 连接
+                        try { conn.getInputStream().close(); } catch (Throwable ignored) {}
+                    } else {
+                        try { conn.disconnect(); } catch (Throwable ignored) {}
+                    }
+                }
             }
         }
         throw new IOException("重定向次数过多");
+    }
+
+    /** 把错误响应体读空并关闭，避免占用 / 泄露连接；最多读取 8KB。 */
+    private static void drainQuietly(InputStream in) {
+        if (in == null) return;
+        try {
+            byte[] buf = new byte[1024];
+            int total = 0;
+            while (total < 8192) {
+                int n = in.read(buf);
+                if (n <= 0) break;
+                total += n;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try { in.close(); } catch (Throwable ignored) {}
+        }
     }
 
     private static byte[] readAll(InputStream in, int max) throws IOException {
@@ -217,6 +273,13 @@ public final class VodApi {
 
     /** ac=videolist: one page of videos, optionally filtered by type id and/or keyword. */
     public static Page fetchPage(VodSource src, String typeId, int page, String keyword) throws Exception {
+        final String ck = src.key + "|" + (typeId == null ? "" : typeId) + "|" + page + "|"
+                + (keyword == null ? "" : keyword.trim());
+        Object hit = PAGE_CACHE.get(ck);
+        if (hit instanceof Page) {
+            Log.w(TAG, "vod page " + src.key + " t=" + typeId + " pg=" + page + " (cache)");
+            return (Page) hit;
+        }
         List<String> kv = new ArrayList<>();
         kv.add("pg"); kv.add(String.valueOf(Math.max(1, page)));
         if (typeId != null && !typeId.isEmpty()) { kv.add("t"); kv.add(typeId); }
@@ -227,6 +290,7 @@ public final class VodApi {
         JSONObject d = parseJson(body);
         Page p = parsePage(d);
         if (p.pageCount < 1) p.pageCount = 1;
+        PAGE_CACHE.put(ck, p, PAGE_TTL_MS);
         Log.w(TAG, "vod page " + src.key + " t=" + typeId + " pg=" + page + " wd=" + keyword
                 + " → items=" + p.items.size() + " pages=" + p.pageCount + " " + (System.currentTimeMillis() - t0) + "ms");
         return p;
@@ -234,16 +298,29 @@ public final class VodApi {
 
     /** ac=list: category list. */
     public static List<VodClass> fetchClasses(VodSource src) throws Exception {
+        Object hit = CLASS_CACHE.get(src.key);
+        if (hit instanceof List) {
+            @SuppressWarnings("unchecked")
+            List<VodClass> cached = (List<VodClass>) hit;
+            return cached;
+        }
         String url = src.buildUrl("list");
         String body = httpGet(url, 6000, 8000);
         JSONObject d = parseJson(body);
         List<VodClass> out = parseClasses(d);
+        CLASS_CACHE.put(src.key, new ArrayList<>(out), CLASS_TTL_MS);
         Log.w(TAG, "vod classes " + src.key + " → " + out.size());
         return out;
     }
 
     /** Detail for one vod id; tries ac=videolist&ids and falls back to ac=detail&ids. */
     public static VodItem fetchDetail(VodSource src, String vodId) throws Exception {
+        final String dk = src.key + "|" + vodId;
+        Object hit = DETAIL_CACHE.get(dk);
+        if (hit instanceof VodItem) {
+            Log.w(TAG, "vod detail " + src.key + " id=" + vodId + " (cache)");
+            return (VodItem) hit;
+        }
         Exception last = null;
         String[] acs = {"videolist", "detail"};
         for (String ac : acs) {
@@ -261,6 +338,7 @@ public final class VodApi {
                             v.sourceKey = src.key;
                             v.sourceName = src.name;
                             if (v.groups.isEmpty()) v.parseGroups();
+                            DETAIL_CACHE.put(dk, v, DETAIL_TTL_MS);
                             Log.w(TAG, "vod detail " + src.key + " id=" + vodId + " name=" + v.name
                                     + " groups=" + v.groups.size() + " eps=" + (v.bestGroup() == null ? 0 : v.bestGroup().eps.size()));
                             return v;
@@ -316,20 +394,32 @@ public final class VodApi {
      * titles (e.g. pinyin-initial queries such as "lldq" → 流浪地球).
      */
     public static Page searchPage(VodSource src, String keyword, int page, int connectMs, int readMs) throws Exception {
-        String url = src.buildUrl("videolist", "wd", keyword.trim(), "pg", String.valueOf(Math.max(1, page)));
-        String body = httpGet(url, connectMs, readMs);
-        JSONObject d = parseJson(body);
-        Page p = parsePage(d);
-        if (p.pageCount < 1) p.pageCount = 1;
-        for (VodItem v : p.items) {
-            v.sourceKey = src.key;
-            v.sourceName = src.name;
+        final String kw = keyword == null ? "" : keyword.trim();
+        final String ck = src.key + "|" + kw + "|" + page;
+        Object hit = SEARCH_CACHE.get(ck);
+        if (hit instanceof Page) return (Page) hit;
+        if (hit == NEGATIVE) throw new IOException("检索失败");
+        try {
+            String url = src.buildUrl("videolist", "wd", kw, "pg", String.valueOf(Math.max(1, page)));
+            String body = httpGet(url, connectMs, readMs);
+            JSONObject d = parseJson(body);
+            Page p = parsePage(d);
+            if (p.pageCount < 1) p.pageCount = 1;
+            for (VodItem v : p.items) {
+                v.sourceKey = src.key;
+                v.sourceName = src.name;
+            }
+            int n = p.items.size();
+            if (n > 0) {
+                Log.w(TAG, "vod search " + src.key + " wd=" + kw + " pg=" + page + " → items=" + n
+                        + " pages=" + p.pageCount);
+            }
+            SEARCH_CACHE.put(ck, p, SEARCH_TTL_MS);
+            return p;
+        } catch (Exception e) {
+            // 失败结果短时缓存：同一关键词反复修改 / 重试时不再重复等待失效源超时
+            SEARCH_CACHE.put(ck, NEGATIVE, SEARCH_FAIL_TTL_MS);
+            throw e;
         }
-        int n = p.items.size();
-        if (n > 0) {
-            Log.w(TAG, "vod search " + src.key + " wd=" + keyword + " pg=" + page + " → items=" + n
-                    + " pages=" + p.pageCount);
-        }
-        return p;
     }
 }

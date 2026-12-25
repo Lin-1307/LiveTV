@@ -1,100 +1,165 @@
 {
- "updated": "2026-12-23",
- "sites": [
-  {
-   "key": "taopian",
-   "name": "淘片资源",
-   "api": "https://taopianapi.com/cjapi/mc/vod/json.html"
-  },
-  {
-   "key": "huya",
-   "name": "虎牙采集",
-   "api": "https://www.huyaapi.com/api.php/provide/vod/from/hym3u8"
-  },
-  {
-   "key": "huohu",
-   "name": "火狐采集",
-   "api": "https://hhzyapi.com/api.php/provide/vod"
-  },
-  {
-   "key": "baidu",
-   "name": "百度采集",
-   "api": "https://api.apibdzy.com/api.php/provide/vod"
-  },
-  {
-   "key": "feifan2",
-   "name": "非凡直连",
-   "api": "http://ffzy.tv/api.php/provide/vod"
-  },
-  {
-   "key": "guangsu",
-   "name": "光速资源",
-   "api": "https://api.guangsuapi.com/api.php/provide/vod"
-  },
-  {
-   "key": "zy360",
-   "name": "360采集",
-   "api": "https://360zy.com/api.php/provide/vod"
-  },
-  {
-   "key": "feifan",
-   "name": "非凡资源",
-   "api": "https://api.ffzyapi.com/api.php/provide/vod"
-  },
-  {
-   "key": "wujin",
-   "name": "无尽资源",
-   "api": "https://api.wujinapi.me/api.php/provide/vod"
-  },
-  {
-   "key": "jinying",
-   "name": "金鹰资源",
-   "api": "https://jyzyapi.com/api.php/provide/vod"
-  },
-  {
-   "key": "subo",
-   "name": "速播资源",
-   "api": "https://subocj.com/api.php/provide/vod"
-  },
-  {
-   "key": "youzhi",
-   "name": "优质资源",
-   "api": "https://api.yyzy-tv.vip/inc/apijson.php"
-  },
-  {
-   "key": "baofeng",
-   "name": "暴风资源",
-   "api": "https://apibfzy.com/api.php/provide/vod"
-  },
-  {
-   "key": "maotai",
-   "name": "茅台影视",
-   "api": "http://mtzy.me/api.php/provide/vod"
-  },
-  {
-   "key": "juliang",
-   "name": "巨量资源",
-   "api": "https://api.juliang.live/api/provide/vod"
-  },
-  {
-   "key": "zuida",
-   "name": "最全资源",
-   "api": "https://api.zuidapi.com/api.php/provide/vod"
-  },
-  {
-   "key": "jisu",
-   "name": "极速资源",
-   "api": "https://jszyapicj.com/api.php/provide/vod"
-  },
-  {
-   "key": "niuniu",
-   "name": "牛牛资源",
-   "api": "https://api.niuniuzy.me/api.php/provide/vod"
-  },
-  {
-   "key": "yaya",
-   "name": "鸭鸭资源",
-   "api": "https://cj.yayazy.net/api.php/provide/vod"
-  }
- ]
+  "updated": "2026-12-25",
+  "sites": [
+    {
+      "key": "taopian",
+      "name": "淘片资源",
+      "api": "https://taopianapi.com/cjapi/mc/vod/json.html"
+    },
+    {
+      "key": "huya",
+      "name": "虎牙采集",
+      "api": "https://www.huyaapi.com/api.php/provide/vod/from/hym3u8"
+    },
+    {
+      "key": "huohu",
+      "name": "火狐采集",
+      "api": "https://hhzyapi.com/api.php/provide/vod"
+    },
+    {
+      "key": "baidu",
+      "name": "百度采集",
+      "api": "https://api.apibdzy.com/api.php/provide/vod"
+    },
+    {
+      "key": "feifan2",
+      "name": "非凡直连",
+      "api": "http://ffzy.tv/api.php/provide/vod"
+    },
+    {
+      "key": "guangsu",
+      "name": "光速资源",
+      "api": "https://api.guangsuapi.com/api.php/provide/vod"
+    },
+    {
+      "key": "zy360",
+      "name": "360采集",
+      "api": "https://360zy.com/api.php/provide/vod"
+    },
+    {
+      "key": "feifan",
+      "name": "非凡资源",
+      "api": "https://api.ffzyapi.com/api.php/provide/vod"
+    },
+    {
+      "key": "wujin",
+      "name": "无尽资源",
+      "api": "https://api.wujinapi.me/api.php/provide/vod"
+    },
+    {
+      "key": "jinying",
+      "name": "金鹰资源",
+      "api": "https://jyzyapi.com/api.php/provide/vod"
+    },
+    {
+      "key": "subo",
+      "name": "速播资源",
+      "api": "https://subocj.com/api.php/provide/vod"
+    },
+    {
+      "key": "youzhi",
+      "name": "优质资源",
+      "api": "https://api.yyzy-tv.vip/inc/apijson.php"
+    },
+    {
+      "key": "baofeng",
+      "name": "暴风资源",
+      "api": "https://apibfzy.com/api.php/provide/vod"
+    },
+    {
+      "key": "maotai",
+      "name": "茅台影视",
+      "api": "http://mtzy.me/api.php/provide/vod"
+    },
+    {
+      "key": "juliang",
+      "name": "巨量资源",
+      "api": "https://api.juliang.live/api/provide/vod"
+    },
+    {
+      "key": "zuida",
+      "name": "最全资源",
+      "api": "https://api.zuidapi.com/api.php/provide/vod"
+    },
+    {
+      "key": "jisu",
+      "name": "极速资源",
+      "api": "https://jszyapicj.com/api.php/provide/vod"
+    },
+    {
+      "key": "niuniu",
+      "name": "牛牛资源",
+      "api": "https://api.niuniuzy.me/api.php/provide/vod"
+    },
+    {
+      "key": "yaya",
+      "name": "鸭鸭资源",
+      "api": "https://cj.yayazy.net/api.php/provide/vod"
+    },
+    {
+      "key": "jianan",
+      "name": "建安资源",
+      "api": "http://154.219.117.232:9981/jacloudapi.php/provide/vod"
+    },
+    {
+      "key": "longma",
+      "name": "龙马资源",
+      "api": "http://jhysj.jiaheyy.top/api.php/provide/vod"
+    },
+    {
+      "key": "dytt",
+      "name": "电影天堂",
+      "api": "https://api.dyttcj.com/api.php/provide/vod"
+    },
+    {
+      "key": "liangzi",
+      "name": "量子资源",
+      "api": "https://lzzyapi.com/api.php/provide/vod/"
+    },
+    {
+      "key": "youku",
+      "name": "尤酷资源",
+      "api": "https://api.ukuapi88.com/api.php/provide/vod/"
+    },
+    {
+      "key": "hongniu",
+      "name": "红牛资源",
+      "api": "https://www.hongniuzy3.com/api.php/provide/vod"
+    },
+    {
+      "key": "huyaapi",
+      "name": "虎牙影视",
+      "api": "https://www.huyaapi.com/api.php/provide/vod/at/json"
+    },
+    {
+      "key": "haohua",
+      "name": "豪华资源",
+      "api": "https://www.haohuazy.com/api.php/provide/vod"
+    },
+    {
+      "key": "jinying2",
+      "name": "金鹰影视",
+      "api": "https://jinyingzy.com/api.php/provide/vod"
+    },
+    {
+      "key": "jisu2",
+      "name": "极速影视",
+      "api": "https://jisuzy.com/api.php/provide/vod"
+    },
+    {
+      "key": "yinghua",
+      "name": "樱花资源",
+      "api": "https://api.apiyhzy.com/api.php/provide/vod"
+    },
+    {
+      "key": "zy360b",
+      "name": "360资源",
+      "api": "https://360zyzz.com/api.php/provide/vod"
+    },
+    {
+      "key": "tianya",
+      "name": "天涯资源",
+      "api": "https://tyyszyapi.com/api.php/provide/vod/"
+    }
+  ]
 }

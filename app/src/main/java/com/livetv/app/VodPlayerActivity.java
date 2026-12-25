@@ -6,8 +6,6 @@ import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -73,6 +71,8 @@ public class VodPlayerActivity extends Activity {
     public static final String EXTRA_PIC = "vod_pic";
 
     private static final String TAG = "LiveTV";
+    /** 手机按住屏幕不动的加速倍速，松开后恢复用户设置的倍速。 */
+    private static final float TURBO_SPEED = 3.0f;
     private static final int ST_IDLE = 0;
     private static final int ST_LOADING = 1;
     private static final int ST_PLAYING = 2;
@@ -148,20 +148,15 @@ public class VodPlayerActivity extends Activity {
     private int panelSpan = 7;
     private GestureDetector gestures;
     private PhoneGestureHelper phoneGestures;
+    private PlayerPalette pal;
+    /** 按住屏幕不动触发 3.0x 加速期间为 true（playbackSpeed 始终保留用户设置）。 */
+    private boolean turboActive = false;
     /** 当前播放倍速（持久化在 PlaybackPrefs，默认 1.0x）。 */
     private float playbackSpeed = 1.0f;
     /** 暂停时继续缓冲的诊断日志游标。 */
     private long pausedBufLast = -1L;
     private long pausedLogAt = 0L;
-    /** 电视遥控器长按 MENU 打开倍速面板（短按仍打开清晰度）。 */
-    private boolean menuSpeedFired = false;
-    private final Runnable menuLongRunnable = new Runnable() {
-        @Override
-        public void run() {
-            menuSpeedFired = true;
-            showSpeedDialog();
-        }
-    };
+    /** 电视遥控器底栏「倍速 / 清晰度」获得焦点时打开选择框（OK 交给按钮自身处理）。 */
 
     // ---- notch / punch-hole / gesture-bar safe area (video stays full-bleed behind system UI)
     private View rootView;
@@ -175,6 +170,7 @@ public class VodPlayerActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppTheme.apply(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT >= 19) {
             getWindow().getDecorView().setSystemUiVisibility(
@@ -213,6 +209,7 @@ public class VodPlayerActivity extends Activity {
         if (epIndex < 0 || epIndex >= epUrls.size()) epIndex = 0;
         while (epNames.size() < epUrls.size()) epNames.add("第" + (epNames.size() + 1) + "集");
         compact = Ui.isCompact(this);
+        pal = PlayerPalette.resolve(this);
         setContentView(buildUi());
         if (rootView != null) rootView.requestApplyInsets();
         updateStaticInfo();
@@ -238,6 +235,10 @@ public class VodPlayerActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (pal != null && PlayerPalette.resolve(this) != pal) {
+            recreate();
+            return;
+        }
         handler.removeCallbacks(clockRunnable);
         handler.post(clockRunnable);
         if (epUrls.isEmpty()) return;
@@ -313,6 +314,11 @@ public class VodPlayerActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (pal != null && PlayerPalette.resolve(this) != pal) {
+            // 跟随系统切换深 / 浅色：重建播放器界面整体换肤，保留当前集与播放进度
+            recreate();
+            return;
+        }
         boolean land = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
         if (fullscreenBtn != null) fullscreenBtn.setText(land ? "退出全屏" : "全屏");
         if (panelCard != null && panelCard.getLayoutParams() instanceof FrameLayout.LayoutParams) {
@@ -361,7 +367,7 @@ public class VodPlayerActivity extends Activity {
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
         rootView = root;
-        root.setBackgroundColor(0xFF000000);
+        root.setBackgroundColor(pal.backdrop);
         root.setClickable(true);
         // 刘海 / 挖孔 / 手势条：视频与渐变背景铺满整屏，控制条与选集面板按安全区缩进
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -459,6 +465,43 @@ public class VodPlayerActivity extends Activity {
             public void onSeekCommit(long targetMs, int deltaMs) {
                 applyPhoneSeek(targetMs, deltaMs);
             }
+
+            @Override
+            public boolean canTurbo() {
+                return player != null && !pausedByUser && !scrubbing
+                        && state != ST_ERROR && state != ST_ENDED && state != ST_PAUSED;
+            }
+
+            @Override
+            public boolean enterTurbo() {
+                if (!canTurbo()) return false;
+                turboActive = true;
+                try {
+                    player.setPlaybackSpeed(TURBO_SPEED);
+                } catch (Throwable t) {
+                    turboActive = false;
+                    Log.w(TAG, "vod hold 3x enter failed", t);
+                    return false;
+                }
+                updateSpeedLabel();
+                Log.w(TAG, "vod hold 3x enter base=" + speedLabel(playbackSpeed));
+                return true;
+            }
+
+            @Override
+            public void exitTurbo() {
+                if (!turboActive) return;
+                turboActive = false;
+                if (player != null) {
+                    try {
+                        player.setPlaybackSpeed(playbackSpeed);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "vod hold 3x restore failed", t);
+                    }
+                }
+                updateSpeedLabel();
+                Log.w(TAG, "vod hold 3x exit restore=" + speedLabel(playbackSpeed));
+            }
         });
         root.setOnTouchListener(new View.OnTouchListener() {
             @Override
@@ -473,7 +516,7 @@ public class VodPlayerActivity extends Activity {
         playerView.setFocusable(false);
         playerView.setClickable(false);
         playerView.setUseController(false);
-        playerView.setShutterBackgroundColor(0xFF000000);
+        playerView.setShutterBackgroundColor(pal.backdrop);
         playerView.setResizeMode(prefs.resizeMode());
         root.addView(playerView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -485,12 +528,12 @@ public class VodPlayerActivity extends Activity {
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBaseL = side; topBaseT = Ui.dp(this, compact ? 10 : 16); topBaseR = side; topBaseB = Ui.dp(this, compact ? 10 : 18);
         topBar.setPadding(topBaseL, topBaseT, topBaseR, topBaseB);
-        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xD9000000, 0x00000000}));
+        topBar.setBackground(pal.topBarBg());
         root.addView(topBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
         if (compact) {
-            TextView vodBack = Ui.touchButton(this, "‹ 返回");
+            TextView vodBack = pal.touchButton(this, "‹ 返回");
             LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             vblp.rightMargin = Ui.dp(this, 10);
             vodBack.setOnClickListener(new View.OnClickListener() {
@@ -507,34 +550,34 @@ public class VodPlayerActivity extends Activity {
         topCol.setOrientation(LinearLayout.VERTICAL);
         topBar.addView(topCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        topTitle = Ui.tv(this, "", compact ? 15f : 19f, 0xFFFFFFFF, 600);
+        topTitle = Ui.tv(this, "", compact ? 15f : 19f, pal.text, 600);
         topTitle.setSingleLine(true);
         topTitle.setEllipsize(TextUtils.TruncateAt.END);
         topCol.addView(topTitle);
-        topStatus = Ui.tv(this, "", compact ? 11f : 12.5f, 0xFFD6E0EB, 400);
+        topStatus = Ui.tv(this, "", compact ? 11f : 12.5f, pal.soft, 400);
         topStatus.setSingleLine(true);
         topStatus.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tslp.topMargin = Ui.dp(this, 5);
         topCol.addView(topStatus, tslp);
 
-        topProgressText = Ui.tv(this, "", 13f, 0xFFB7C6D8, 500);
+        topProgressText = Ui.tv(this, "", 13f, pal.soft, 500);
         LinearLayout.LayoutParams tplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tplp.rightMargin = Ui.dp(this, 18);
         topBar.addView(topProgressText, tplp);
 
         if (compact) {
             // 手机：右上角改为 全屏 / 退出全屏 按钮（不显示时间）
-            topClock = Ui.tv(this, "00:00", 15f, 0xFFEEF3F9, 500);
+            topClock = Ui.tv(this, "00:00", 15f, pal.text, 500);
             topClock.setVisibility(View.GONE);
-            fullscreenBtn = Ui.touchButton(this, isLandscape() ? "退出全屏" : "全屏");
+            fullscreenBtn = pal.touchButton(this, isLandscape() ? "退出全屏" : "全屏");
             fullscreenBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { toggleFullscreen(); }
             });
             topBar.addView(fullscreenBtn, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         } else {
-            topClock = Ui.tv(this, "00:00", 15f, 0xFFEEF3F9, 500);
+            topClock = Ui.tv(this, "00:00", 15f, pal.text, 500);
             topBar.addView(topClock);
         }
 
@@ -544,7 +587,7 @@ public class VodPlayerActivity extends Activity {
         bottomBaseL = side; bottomBaseR = side;
         bottomBaseT = Ui.dp(this, compact ? 10 : 18); bottomBaseB = Ui.dp(this, compact ? 10 : 18);
         bottomBar.setPadding(bottomBaseL, bottomBaseT, bottomBaseR, bottomBaseB);
-        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x00000000, 0xE6000000}));
+        bottomBar.setBackground(pal.bottomBarBg());
         root.addView(bottomBar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
@@ -559,11 +602,11 @@ public class VodPlayerActivity extends Activity {
         progressBar.setMax(1000);
         progressBar.setProgress(0);
         progressBar.setSecondaryProgress(0);
-        seek.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
-        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x45FFFFFF));
+        seek.setProgressTintList(ColorStateList.valueOf(pal.accent));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(pal.progressBg));
         // 缓冲进度与播放进度共用同一条进度条：已缓冲部分用半透明主题蓝显示在已播放进度之后
-        seek.setSecondaryProgressTintList(ColorStateList.valueOf(0x993EA6FF));
-        seek.setThumbTintList(ColorStateList.valueOf(Ui.ACCENT));
+        seek.setSecondaryProgressTintList(ColorStateList.valueOf(pal.progressBuffer));
+        seek.setThumbTintList(ColorStateList.valueOf(pal.accent));
         progressBar.setFocusable(false);
         // 左右留出滑块半径：否则进度为 0（或满）时圆形滑块会被 SeekBar 自身裁掉一半
         int thumbPad = Ui.dp(this, 12);
@@ -609,12 +652,12 @@ public class VodPlayerActivity extends Activity {
             }
         });
 
-        timeCur = Ui.tv(this, "00:00", 12.5f, 0xFFD6E0EB, 500);
+        timeCur = Ui.tv(this, "00:00", 12.5f, pal.soft, 500);
         LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tclp.leftMargin = Ui.dp(this, 14);
         progressRow.addView(timeCur, tclp);
 
-        timeDur = Ui.tv(this, "00:00", 12.5f, 0xFF8B9EB5, 400);
+        timeDur = Ui.tv(this, "00:00", 12.5f, pal.muted, 400);
         LinearLayout.LayoutParams tdlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tdlp.leftMargin = Ui.dp(this, 8);
         progressRow.addView(timeDur, tdlp);
@@ -626,19 +669,19 @@ public class VodPlayerActivity extends Activity {
         irlp.topMargin = Ui.dp(this, 12);
         bottomBar.addView(infoRow, irlp);
 
-        bottomEp = Ui.tv(this, "", 15f, 0xFFEEF3F9, 500);
+        bottomEp = Ui.tv(this, "", 15f, pal.text, 500);
         infoRow.addView(bottomEp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 倍速：显示当前档位，点击 / 电视长按菜单键打开选择框；播放中切换立即生效，默认 1.0x
         speedBtn = new TextView(this);
         speedBtn.setText("倍速 " + speedLabel(playbackSpeed));
-        speedBtn.setTextColor(0xFF9CC4FF);
+        speedBtn.setTextColor(pal.pillText);
         speedBtn.setTypeface(Ui.font(this, 600));
         speedBtn.setTextSize(13.5f);
         speedBtn.setIncludeFontPadding(false);
         speedBtn.setSingleLine(true);
         speedBtn.setGravity(Gravity.CENTER);
-        speedBtn.setBackground(Ui.round(0xFF1E2A3A, 16, this));
+        speedBtn.setBackground(pal.pillBg(this));
         speedBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         speedBtn.setFocusable(false);
         speedBtn.setClickable(true);
@@ -652,13 +695,13 @@ public class VodPlayerActivity extends Activity {
         // 清晰度：显示当前档位，点击 / 菜单键打开选择框（多档时默认最高档）
         qualityBtn = new TextView(this);
         qualityBtn.setText("清晰度");
-        qualityBtn.setTextColor(0xFF8BB0E5);
+        qualityBtn.setTextColor(pal.pillText);
         qualityBtn.setTypeface(Ui.font(this, 600));
         qualityBtn.setTextSize(13.5f);
         qualityBtn.setIncludeFontPadding(false);
         qualityBtn.setSingleLine(true);
         qualityBtn.setGravity(Gravity.CENTER);
-        qualityBtn.setBackground(Ui.round(0xFF1E2A3A, 16, this));
+        qualityBtn.setBackground(pal.pillBg(this));
         qualityBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         qualityBtn.setFocusable(false);
         qualityBtn.setClickable(true);
@@ -669,7 +712,7 @@ public class VodPlayerActivity extends Activity {
         qlp.rightMargin = Ui.dp(this, compact ? 0 : 12);
         infoRow.addView(qualityBtn, qlp);
 
-        bottomHints = Ui.tv(this, "← → 上/下一集  ·  长按 ← → 快退/快进  ·  ↑↓ 选集  ·  OK 播放/暂停  ·  菜单键 清晰度  ·  长按菜单键 倍速  ·  返回 退出", 12.5f, 0xFF9FB2C8, 400);
+        bottomHints = Ui.tv(this, "← → 上/下一集  ·  长按 ← → 快退/快进  ·  ↓ 倍速/清晰度  ·  ↑ / 菜单键 选集  ·  OK 播放/暂停  ·  返回 退出", 12.5f, pal.muted, 400);
         if (compact) bottomHints.setVisibility(View.GONE);
         infoRow.addView(bottomHints);
 
@@ -681,13 +724,13 @@ public class VodPlayerActivity extends Activity {
             trlp.topMargin = Ui.dp(this, 10);
             bottomBar.addView(touchRow, trlp);
 
-            TextView prevEp = Ui.touchButton(this, "‹ 上一集");
+            TextView prevEp = pal.touchButton(this, "‹ 上一集");
             prevEp.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { stepEpisode(-1); }
             });
             touchRow.addView(prevEp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            pauseBtn = Ui.touchButton(this, "暂停");
+            pauseBtn = pal.touchButton(this, "暂停");
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             plp.leftMargin = Ui.dp(this, 8);
             pauseBtn.setOnClickListener(new View.OnClickListener() {
@@ -695,7 +738,7 @@ public class VodPlayerActivity extends Activity {
             });
             touchRow.addView(pauseBtn, plp);
 
-            TextView nextEp = Ui.touchButton(this, "下一集 ›");
+            TextView nextEp = pal.touchButton(this, "下一集 ›");
             LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             nlp.leftMargin = Ui.dp(this, 8);
             nextEp.setOnClickListener(new View.OnClickListener() {
@@ -703,7 +746,7 @@ public class VodPlayerActivity extends Activity {
             });
             touchRow.addView(nextEp, nlp);
 
-            TextView epBtn = Ui.touchButton(this, "选集");
+            TextView epBtn = pal.touchButton(this, "选集");
             LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             elp.leftMargin = Ui.dp(this, 8);
             epBtn.setOnClickListener(new View.OnClickListener() {
@@ -716,7 +759,7 @@ public class VodPlayerActivity extends Activity {
         loadingBox = new LinearLayout(this);
         loadingBox.setOrientation(LinearLayout.VERTICAL);
         loadingBox.setGravity(Gravity.CENTER);
-        loadingBox.setBackgroundColor(0x66000000);
+        loadingBox.setBackgroundColor(pal.loadingOverlay);
         // 不拦截触摸，并放到 topBar / bottomBar 下层：暂停或缓冲遮挡层不会挡住「继续播放」「选集」等按钮
         loadingBox.setClickable(false);
         root.addView(loadingBox, 1, new FrameLayout.LayoutParams(
@@ -724,10 +767,10 @@ public class VodPlayerActivity extends Activity {
 
         loadingSpinner = new ProgressBar(this);
         loadingSpinner.setIndeterminate(true);
-        loadingSpinner.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
+        loadingSpinner.setIndeterminateTintList(ColorStateList.valueOf(pal.accent));
         loadingBox.addView(loadingSpinner, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
 
-        loadingText = Ui.tv(this, "正在加载…", 14.5f, 0xFFEEF3F9, 500);
+        loadingText = Ui.tv(this, "正在加载…", 14.5f, pal.overlayTitle, 500);
         loadingText.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ltlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ltlp.topMargin = Ui.dp(this, 14);
@@ -738,16 +781,16 @@ public class VodPlayerActivity extends Activity {
         errorBox.setOrientation(LinearLayout.VERTICAL);
         errorBox.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
         errorBox.setPadding(Ui.dp(this, compact ? 20 : 60), Ui.dp(this, 40), Ui.dp(this, compact ? 20 : 60), Ui.dp(this, 40));
-        errorBox.setBackgroundColor(0x99000000);
+        errorBox.setBackgroundColor(pal.errorOverlay);
         errorBox.setVisibility(View.GONE);
         root.addView(errorBox, 2, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        errorTitle = Ui.tv(this, "无法播放该集", 24f, 0xFFFFFFFF, 700);
+        errorTitle = Ui.tv(this, "无法播放该集", 24f, pal.overlayTitle, 700);
         errorTitle.setGravity(Gravity.CENTER);
         errorBox.addView(errorTitle);
 
-        errorDetail = Ui.multiTv(this, "", 14f, 0xFFB7C6D8, 400);
+        errorDetail = Ui.multiTv(this, "", 14f, pal.overlayDetail, 400);
         errorDetail.setGravity(Gravity.CENTER);
         errorDetail.setMaxWidth(Ui.dp(this, compact ? 300 : 780));
         errorDetail.setLineSpacing(Ui.dp(this, 4), 1f);
@@ -755,7 +798,7 @@ public class VodPlayerActivity extends Activity {
         edlp.topMargin = Ui.dp(this, 12);
         errorBox.addView(errorDetail, edlp);
 
-        errorHint = Ui.tv(this, "按 OK 重试 · ← → 切换选集 · ↓ 打开选集 · 返回 退出", 13.5f, 0xFF8BB0E5, 500);
+        errorHint = Ui.tv(this, "按 OK 重试 · ← → 切换选集 · ↓ 打开选集 · 返回 退出", 13.5f, pal.overlayHint, 500);
         errorHint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ehlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ehlp.topMargin = Ui.dp(this, 18);
@@ -763,7 +806,7 @@ public class VodPlayerActivity extends Activity {
 
         // ---- episode picker panel (top-most)
         episodePanel = new FrameLayout(this);
-        episodePanel.setBackgroundColor(0x99000000);
+        episodePanel.setBackgroundColor(pal.panelScrim);
         episodePanel.setClickable(true);
         episodePanel.setVisibility(View.GONE);
         episodePanel.setOnClickListener(new View.OnClickListener() {
@@ -778,7 +821,7 @@ public class VodPlayerActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         panelCard = card;
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Ui.roundStroke(0xFF12151C, compact ? 16 : 22, 0x332F4B6E, 1.2f, this));
+        card.setBackground(Ui.roundStroke(pal.panelCard, compact ? 16 : 22, pal.panelStroke, 1.2f, this));
         card.setPadding(Ui.dp(this, compact ? 12 : 24), Ui.dp(this, compact ? 12 : 18),
                 Ui.dp(this, compact ? 12 : 24), Ui.dp(this, compact ? 10 : 16));
         boolean land = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -798,11 +841,11 @@ public class VodPlayerActivity extends Activity {
         pHead.setGravity(Gravity.CENTER_VERTICAL);
         card.addView(pHead, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        panelTitle = Ui.tv(this, "选集", 19f, 0xFFFFFFFF, 700);
+        panelTitle = Ui.tv(this, "选集", 19f, pal.text, 700);
         pHead.addView(panelTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        panelCount = Ui.tv(this, "", 12.5f, 0xFF9BB9DF, 500);
-        panelCount.setBackground(Ui.round(0xFF1E2530, 16, this));
+        panelCount = Ui.tv(this, "", 12.5f, pal.panelCountText, 500);
+        panelCount.setBackground(Ui.round(pal.panelCountBg, 16, this));
         panelCount.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         pHead.addView(panelCount);
 
@@ -823,7 +866,51 @@ public class VodPlayerActivity extends Activity {
 
         makeNonFocusable(topBar);
         makeNonFocusable(bottomBar);
+        if (!compact) {
+            // 电视端：↓ 把焦点移到底栏「倍速 / 清晰度」按钮，聚焦时高亮描边、OK 打开选择框
+            pal.styleTvBarButton(speedBtn);
+            pal.styleTvBarButton(qualityBtn);
+            allowFocusPath(speedBtn);
+            allowFocusPath(qualityBtn);
+        }
         return root;
+    }
+
+    /** 电视端底栏按钮（倍速 / 清晰度）是否持有焦点。 */
+    private boolean isBarFocused() {
+        return !compact && ((speedBtn != null && speedBtn.hasFocus()) || (qualityBtn != null && qualityBtn.hasFocus()));
+    }
+
+    /**
+     * makeNonFocusable 会把 topBar / bottomBar 设为 FOCUS_BLOCK_DESCENDANTS；沿祖先链恢复
+     * AFTER_DESCENDANTS，让遥控器焦点能落到「倍速 / 清晰度」按钮上。
+     */
+    private void allowFocusPath(View target) {
+        if (target == null) return;
+        android.view.ViewParent p = target.getParent();
+        while (p instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) p;
+            g.setFocusable(false);
+            g.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            p = g.getParent();
+        }
+    }
+
+    private void focusBarButton(TextView b) {
+        if (b != null) b.requestFocus();
+    }
+
+    /** 电视端 ↓：展开控制条并把焦点移到「倍速」按钮（再按 → 到清晰度）。 */
+    private void focusTvBar() {
+        if (speedBtn == null) return;
+        showInfo(false);
+        cancelHide();
+        speedBtn.requestFocus();
+    }
+
+    private void clearTvFocus() {
+        View f = getCurrentFocus();
+        if (f != null) f.clearFocus();
     }
 
     /** Offsets the control bars / episode sheet by the system-bar + cutout safe insets. */
@@ -946,6 +1033,7 @@ public class VodPlayerActivity extends Activity {
     }
 
     private void showError(String t, String detail, String hint) {
+        if (phoneGestures != null) phoneGestures.cancelTurbo();
         abortScrub();
         state = ST_ERROR;
         handler.removeCallbacks(watchdog);
@@ -961,6 +1049,7 @@ public class VodPlayerActivity extends Activity {
     }
 
     private void showEndedUi() {
+        if (phoneGestures != null) phoneGestures.cancelTurbo();
         abortScrub();
         state = ST_ENDED;
         ended = true;
@@ -969,7 +1058,7 @@ public class VodPlayerActivity extends Activity {
         errorBox.setVisibility(View.VISIBLE);
         errorTitle.setText("播放完毕");
         errorDetail.setText(epUrls.size() > 1 ? "已经是最后一集（共 " + epUrls.size() + " 集）" : "本片已播放完毕");
-        errorHint.setText(compact ? "点按屏幕重播本集 · 左右滑动切换选集 · 底部「选集」按钮" : "按 OK 重播本集 · ← → 切换选集 · ↓ 打开选集 · 返回 退出");
+        errorHint.setText(compact ? "点按屏幕重播本集 · 左右滑动切换选集 · 底部「选集」按钮" : "按 OK 重播本集 · ← → 切换选集 · 菜单键 选集 · 返回 退出");
         updatePauseButton();
         setBarsVisible(true);
         cancelHide();
@@ -994,7 +1083,7 @@ public class VodPlayerActivity extends Activity {
     private final Runnable hideRunnable = new Runnable() {
         @Override
         public void run() {
-            if (state == ST_PLAYING && !epPanelVisible && !scrubbing) setBarsVisible(false);
+            if (state == ST_PLAYING && !epPanelVisible && !scrubbing && !isBarFocused()) setBarsVisible(false);
         }
     };
 
@@ -1088,9 +1177,9 @@ public class VodPlayerActivity extends Activity {
         player.addAnalyticsListener(analyticsListener);
         playerView.setPlayer(player);
         try {
-            player.setPlaybackSpeed(playbackSpeed);
+            player.setPlaybackSpeed(turboActive ? TURBO_SPEED : playbackSpeed);
         } catch (Throwable ignored) {}
-        Log.w(TAG, "vod player created software=" + softwareForced + " speed=" + speedLabel(playbackSpeed));
+        Log.w(TAG, "vod player created software=" + softwareForced + " speed=" + speedLabel(turboActive ? TURBO_SPEED : playbackSpeed));
     }
 
     private void releasePlayer() {
@@ -1113,7 +1202,9 @@ public class VodPlayerActivity extends Activity {
         DefaultHttpDataSource.Factory http = PlayerFactory.httpFactory();
         String lower = url.toLowerCase(Locale.ROOT);
         if (lower.contains(".m3u8")) {
-            return new HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(url));
+            // chunkless preparation：只用主播放列表里的 CODECS / RESOLUTION 信息就能起播，无需等首个 TS 分片，降低换集 / 起播等待
+            return new HlsMediaSource.Factory(http).setAllowChunklessPreparation(true)
+                    .createMediaSource(MediaItem.fromUri(url));
         }
         return new ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(url));
     }
@@ -1124,6 +1215,7 @@ public class VodPlayerActivity extends Activity {
     private void startEpisode(int idx, boolean resetPos) {
         if (epUrls.isEmpty() || player == null) return;
         if (idx < 0 || idx >= epUrls.size()) return;
+        if (phoneGestures != null) phoneGestures.cancelTurbo();
         abortScrub();
         epIndex = idx;
         if (resetPos) resumePos = 0;
@@ -1358,6 +1450,7 @@ public class VodPlayerActivity extends Activity {
 
     private void togglePause() {
         if (player == null || state == ST_ERROR || state == ST_ENDED) return;
+        if (phoneGestures != null) phoneGestures.cancelTurbo();
         // 用显式暂停标记决定 暂停/继续，避免缓冲或播放器状态回调把按钮锁死
         if (pausedByUser || state == ST_PAUSED) {
             pausedByUser = false;
@@ -1589,7 +1682,7 @@ public class VodPlayerActivity extends Activity {
     }
 
     private void updateSpeedLabel() {
-        if (speedBtn != null) speedBtn.setText("倍速 " + speedLabel(playbackSpeed));
+        if (speedBtn != null) speedBtn.setText("倍速 " + speedLabel(turboActive ? TURBO_SPEED : playbackSpeed));
     }
 
     private void showSpeedDialog() {
@@ -1615,13 +1708,13 @@ public class VodPlayerActivity extends Activity {
         prefs.setSpeed(v);
         if (player != null) {
             try {
-                player.setPlaybackSpeed(v);
+                player.setPlaybackSpeed(turboActive ? TURBO_SPEED : v);
             } catch (Throwable t) {
                 Log.w(TAG, "vod setPlaybackSpeed failed", t);
             }
         }
         updateSpeedLabel();
-        Log.w(TAG, "vod playback speed=" + v);
+        Log.w(TAG, "vod playback speed=" + v + (turboActive ? " (hold 3x active)" : ""));
         toast("播放倍速 " + speedLabel(v));
         showInfo(true);
     }
@@ -1675,6 +1768,7 @@ public class VodPlayerActivity extends Activity {
     private void hideEpisodesPanel() {
         epPanelVisible = false;
         episodePanel.setVisibility(View.GONE);
+        clearTvFocus();
         if (state == ST_PLAYING) scheduleInfoHide();
         else if (state == ST_PAUSED) showInfo(false);
     }
@@ -1683,30 +1777,47 @@ public class VodPlayerActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         if (epPanelVisible) {
-            // While the episode sheet is open the RecyclerView handles D-pad / OK itself; BACK closes it.
-            if (event.getAction() == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_BACK) {
+            // While the episode sheet is open the RecyclerView handles D-pad / OK itself; BACK / MENU closes it.
+            if (event.getAction() == KeyEvent.ACTION_DOWN
+                    && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) {
                 hideEpisodesPanel();
                 return true;
             }
             return super.dispatchKeyEvent(event);
         }
-        // 电视遥控器 MENU：短按（抬起时）打开清晰度，长按（520ms）打开播放倍速
-        if (!compact && code == KeyEvent.KEYCODE_MENU) {
+        // 电视端底栏焦点：← → 在倍速 / 清晰度间移动，OK 打开选择框，↑ / 返回回到画面
+        if (!compact && isBarFocused()) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (event.getRepeatCount() == 0) {
-                    menuSpeedFired = false;
-                    handler.removeCallbacks(menuLongRunnable);
-                    handler.postDelayed(menuLongRunnable, 520L);
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    focusBarButton(speedBtn);
+                    return true;
                 }
+                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    focusBarButton(qualityBtn);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_BACK) {
+                    clearTvFocus();
+                    showInfo(true);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN) return true;
+                if (code == KeyEvent.KEYCODE_MENU) {
+                    showEpisodesPanel();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                        || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
+                    return super.dispatchKeyEvent(event);
+                }
+                // 其他遥控器按键（播放/暂停、切集等）：先取消底栏焦点，再按画面上的按键逻辑处理
+                clearTvFocus();
+            } else if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
+                return super.dispatchKeyEvent(event);
+            } else {
                 return true;
             }
-            if (event.getAction() == KeyEvent.ACTION_UP) {
-                handler.removeCallbacks(menuLongRunnable);
-                if (!menuSpeedFired) showQualityDialog();
-                menuSpeedFired = false;
-                return true;
-            }
-            return true;
         }
         // 电视端 ← / →：短按（松开时）上一集 / 下一集；长按快退 / 快进，松开后从目标位置继续播放
         if (!compact && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
@@ -1757,12 +1868,24 @@ public class VodPlayerActivity extends Activity {
                 }
                 return true;
             }
-            if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_UP) {
+            if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                // 电视端 ↓：展开控制条并把焦点移到「倍速 / 清晰度」底栏；手机沿用打开选集
+                if (!repeat) {
+                    if (compact) showEpisodesPanel();
+                    else focusTvBar();
+                }
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_UP) {
+                // ↑ / 菜单键：弹出选集（与直播 TV 菜单键选台对应）
                 if (!repeat) showEpisodesPanel();
                 return true;
             }
             if (code == KeyEvent.KEYCODE_MENU) {
-                if (!repeat) showQualityDialog();
+                if (!repeat) {
+                    if (compact) showQualityDialog();
+                    else showEpisodesPanel();
+                }
                 return true;
             }
             if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_MEDIA_PLAY
@@ -1788,19 +1911,15 @@ public class VodPlayerActivity extends Activity {
             hideEpisodesPanel();
             return;
         }
+        if (isBarFocused()) {
+            clearTvFocus();
+            showInfo(true);
+            return;
+        }
         super.onBackPressed();
     }
 
     // ================================================================ episode picker adapter
-
-    private static StateListDrawable epChipBg(Context c) {
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, Ui.roundStroke(Ui.ACTIVE, 12, Ui.ACCENT, 1.6f, c));
-        s.addState(new int[]{android.R.attr.state_pressed}, Ui.roundStroke(Ui.ACTIVE, 12, Ui.ACCENT, 1.6f, c));
-        s.addState(new int[]{android.R.attr.state_selected}, Ui.roundStroke(Ui.ACTIVE, 12, Ui.ACTIVE_STROKE, 1.4f, c));
-        s.addState(new int[]{}, Ui.roundStroke(0xFF1B202A, 12, 0x14FFFFFF, 1f, c));
-        return s;
-    }
 
     private class EpisodePanelAdapter extends RecyclerView.Adapter<EpisodePanelHolder> {
         @NonNull
@@ -1814,15 +1933,8 @@ public class VodPlayerActivity extends Activity {
             chip.setSingleLine(true);
             chip.setEllipsize(TextUtils.TruncateAt.END);
             chip.setPadding(Ui.dp(c, 8), Ui.dp(c, 10), Ui.dp(c, 8), Ui.dp(c, 10));
-            chip.setBackground(epChipBg(c));
-            chip.setTextColor(new ColorStateList(
-                    new int[][]{
-                            new int[]{android.R.attr.state_focused},
-                            new int[]{android.R.attr.state_pressed},
-                            new int[]{android.R.attr.state_selected},
-                            new int[]{}
-                    },
-                    new int[]{0xFFFFFFFF, 0xFFFFFFFF, 0xFF9BB9DF, 0xFFC4D2E2}));
+            chip.setBackground(pal.episodeChipBg(c));
+            chip.setTextColor(pal.episodeChipText());
             chip.setFocusable(true);
             chip.setClickable(true);
             chip.setFocusableInTouchMode(false);

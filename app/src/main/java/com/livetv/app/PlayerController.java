@@ -73,6 +73,8 @@ public class PlayerController {
     private boolean softwareForced = false;
     /** True when the current line was already retried once with software decoders. */
     private boolean softwareTriedThisLine = false;
+    /** Live player speed (normal 1.0x; 3.0x while the phone hold-to-accelerate gesture is active). */
+    private float playbackSpeed = 1.0f;
 
     public PlayerController(Context c, PlayerView view, Listener listener) {
         this.appCtx = c.getApplicationContext();
@@ -174,7 +176,14 @@ public class PlayerController {
         player.addListener(playerListener);
         player.addAnalyticsListener(analyticsListener);
         playerView.setPlayer(player);
-        Log.w(TAG, "player rebuilt (software=" + softwareForced + ")");
+        if (Math.abs(playbackSpeed - 1.0f) > 0.001f) {
+            try {
+                player.setPlaybackSpeed(playbackSpeed);
+            } catch (Throwable t) {
+                Log.w(TAG, "apply playbackSpeed after rebuild failed", t);
+            }
+        }
+        Log.w(TAG, "player rebuilt (software=" + softwareForced + ", speed=" + playbackSpeed + ")");
     }
 
     private static String shorten(String s) {
@@ -216,7 +225,8 @@ public class PlayerController {
                 : "正在连接线路 " + (lineIndex + 1) + "/" + channel.urls.size() + "…";
         notifyState(State.LOADING, loadingText);
         try {
-            HlsMediaSource.Factory hls = new HlsMediaSource.Factory(PlayerFactory.httpFactory());
+            HlsMediaSource.Factory hls = new HlsMediaSource.Factory(PlayerFactory.httpFactory())
+                    .setAllowChunklessPreparation(true);
             MediaSource source = hls.createMediaSource(MediaItem.fromUri(url));
             player.setMediaSource(source, true);
             player.prepare();
@@ -293,6 +303,18 @@ public class PlayerController {
         String msg = "线路不可用";
         if (why != null && !why.isEmpty()) msg = why;
         notifyState(State.ERROR, msg);
+    }
+
+    /** Stored playback speed applied to current and future player instances for live 3x hold. */
+    public void setPlaybackSpeed(float speed) {
+        float v = Math.max(0.25f, Math.min(4.0f, speed));
+        playbackSpeed = v;
+        if (released || player == null) return;
+        try {
+            player.setPlaybackSpeed(v);
+        } catch (Throwable t) {
+            Log.w(TAG, "setPlaybackSpeed failed: " + v, t);
+        }
     }
 
     /** Retry the current channel, starting again from the first validated line. */

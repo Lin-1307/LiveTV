@@ -13,6 +13,13 @@ public class PlaybackPrefs {
     private static final String K_LAST_CHANNEL = "last_channel";
     private static final String K_LAST_TAB = "last_tab";
     private static final String K_SPEED = "play_speed";
+    private static final String K_THEME = "player_theme";
+
+    /** 播放器主题：跟随系统 / 深色（默认，保持原有观感）/ 浅色。 */
+    public static final int THEME_SYSTEM = 0;
+    public static final int THEME_DARK = 1;
+    public static final int THEME_LIGHT = 2;
+    public static final String[] THEME_LABELS = {"跟随系统", "深色", "浅色"};
 
     /** 影视播放倍速档位（默认 1.0x 原速）。 */
     public static final float[] SPEED_VALUES = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
@@ -97,6 +104,15 @@ public class PlaybackPrefs {
         sp.edit().putFloat(K_SPEED, pick).apply();
     }
 
+    /** 播放器主题：0 跟随系统 / 1 深色（默认）/ 2 浅色。 */
+    public int getThemeMode() {
+        return clamp(sp.getInt(K_THEME, THEME_DARK), THEME_SYSTEM, THEME_LIGHT);
+    }
+
+    public void setThemeMode(int v) {
+        sp.edit().putInt(K_THEME, clamp(v, THEME_SYSTEM, THEME_LIGHT)).apply();
+    }
+
     /** Resize mode for androidx.media3.ui.AspectRatioFrameLayout. */
     public int resizeMode() {
         switch (getAspect()) {
@@ -132,6 +148,7 @@ public class PlaybackPrefs {
                 .remove(K_BUFFER)
                 .remove(K_FAILOVER)
                 .remove(K_SPEED)
+                .remove(K_THEME)
                 .apply();
     }
 

@@ -27,6 +27,9 @@ public class SettingsTabView extends ScrollView {
         /** 影视 source catalog was refreshed from GitHub configs. */
         void onVodReloaded();
 
+        /** 应用主题（全局深浅色）改变：需重建界面以套用新配色。 */
+        void onThemeChanged();
+
         /** DPAD_DOWN on the last row: leave the ScrollView and focus the bottom nav bar. */
         void onExitToNav();
     }
@@ -40,6 +43,7 @@ public class SettingsTabView extends ScrollView {
     private SettingRow decoderRow;
     private SettingRow bufferRow;
     private SettingRow failoverRow;
+    private SettingRow themeRow;
     private SettingRow refreshRow;
     private SettingRow resetRow;
     private SettingRow aboutRow;
@@ -47,7 +51,6 @@ public class SettingsTabView extends ScrollView {
     private SettingRow vodInfoRow;
     private SettingRow vodRefreshRow;
     private SettingRow updateRow;
-    private SettingRow updateRepoRow;
     private SettingRow firstRow;
     private AppUpdater updater;
     private final AppUpdater.Listener updateListener = new AppUpdater.Listener() {
@@ -81,9 +84,9 @@ public class SettingsTabView extends ScrollView {
         addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         rootView = root;
 
-        TextView head = Ui.tv(c, "设置", 22f, 0xFFFFFFFF, 700);
+        TextView head = Ui.tv(c, "设置", 22f, AppTheme.ink(), 700);
         root.addView(head, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        TextView sub = Ui.tv(c, "播放、解码与直播 / 影视源管理 · 方向键左右可直接切换选项", 13f, 0xFF8B9EB5, 400);
+        TextView sub = Ui.tv(c, "播放、解码与直播 / 影视源管理 · 方向键左右可直接切换选项", 13f, AppTheme.c(0xFF8B9EB5), 400);
         subView = sub;
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         slp.topMargin = Ui.dp(c, 6);
@@ -97,6 +100,7 @@ public class SettingsTabView extends ScrollView {
         decoderRow = addRow(playCard, IconView.DECODER, "解码方式", "自动优先硬解；兼容模式优先软解 · 按 OK 选择");
         bufferRow = addRow(playCard, IconView.BUFFER, "缓冲策略", "快速起播 / 标准 / 流畅优先（抗卡顿）· 按 OK 选择");
         failoverRow = addRow(playCard, IconView.FALLBACK, "自动切换备用线路", "播放失败时自动尝试下一条已验证线路 · 按 OK 选择");
+        themeRow = addRow(playCard, IconView.THEME, "应用主题", "跟随系统、深色或浅色 · 全局生效（首页、影视、直播、设置、弹窗与播放器）· 按 OK 选择");
         firstRow = aspectRow;
 
         // 点击 / OK 弹出选项框选择；← → 仍保留快速切换
@@ -176,6 +180,25 @@ public class SettingsTabView extends ScrollView {
             }
         });
 
+        themeRow.setOnClick(new Runnable() {
+            @Override
+            public void run() {
+                showThemePicker();
+            }
+        });
+        themeRow.setOnLeft(new Runnable() {
+            @Override
+            public void run() {
+                cycleTheme(-1);
+            }
+        });
+        themeRow.setOnRight(new Runnable() {
+            @Override
+            public void run() {
+                cycleTheme(1);
+            }
+        });
+
         // ---------------- 直播源
         LinearLayout sourceCard = addSection(root, "直播源");
         infoRow = addInfoRow(sourceCard, IconView.INFO, "当前直播源", "内置验证源 · 版本 1.0.0");
@@ -200,26 +223,20 @@ public class SettingsTabView extends ScrollView {
             }
         });
 
-        // ---------------- 软件更新（GitHub Releases）
+        // ---------------- 软件更新（GitHub Releases，发布仓库固定为 Lin-1307/LiveTV）
         LinearLayout updateCard = addSection(root, "软件更新");
-        updateRow = addRow(updateCard, IconView.REFRESH, "检查更新", "从 GitHub Releases 检查新版本并下载 APK 安装（当前 v" + appVersion() + "）");
+        updateRow = addRow(updateCard, IconView.REFRESH, "检查更新",
+                "从 GitHub 发布仓库 " + AppUpdater.REPO + " 的 Releases 检查新版本并下载 APK 安装（当前 v" + appVersion() + "）");
         updateRow.setOnClick(new Runnable() {
             @Override
             public void run() {
                 onUpdateRowClick();
             }
         });
-        updateRepoRow = addRow(updateCard, IconView.CHIP, "更新仓库地址", "填写 GitHub 仓库 owner/repo，Release 中上传 .apk 安装包");
-        updateRepoRow.setOnClick(new Runnable() {
-            @Override
-            public void run() {
-                promptUpdateRepo(null);
-            }
-        });
 
         // ---------------- 其他
         LinearLayout otherCard = addSection(root, "其他");
-        resetRow = addRow(otherCard, IconView.RESET, "恢复默认设置", "还原画面、解码、缓冲与线路切换设置");
+        resetRow = addRow(otherCard, IconView.RESET, "恢复默认设置", "还原画面、解码、缓冲、线路切换与应用主题设置");
         resetRow.setValue("还原", false);
         resetRow.setOnClick(new Runnable() {
             @Override
@@ -305,7 +322,7 @@ public class SettingsTabView extends ScrollView {
 
     private LinearLayout addSection(LinearLayout root, String title) {
         Context c = getContext();
-        TextView t = Ui.tv(c, title, 13f, 0xFF8BB0E5, 600);
+        TextView t = Ui.tv(c, title, 13f, AppTheme.c(0xFF8BB0E5), 600);
         t.setLetterSpacing(0.06f);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         tlp.leftMargin = Ui.dp(c, 6);
@@ -315,7 +332,7 @@ public class SettingsTabView extends ScrollView {
 
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Ui.roundStroke(0xFF12151C, 20, 0x0DFFFFFF, 1f, c));
+        card.setBackground(Ui.roundStroke(AppTheme.c(0xFF12151C), 20, AppTheme.c(0x0DFFFFFF), 1f, c));
         card.setPadding(Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6));
         root.addView(card, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         return card;
@@ -324,7 +341,7 @@ public class SettingsTabView extends ScrollView {
     private void addDivider(LinearLayout card) {
         Context c = getContext();
         View d = new View(c);
-        d.setBackgroundColor(0x12FFFFFF);
+        d.setBackgroundColor(AppTheme.c(0x12FFFFFF));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(c, 1)));
         lp.leftMargin = Ui.dp(c, 58);
         lp.rightMargin = Ui.dp(c, 14);
@@ -430,6 +447,30 @@ public class SettingsTabView extends ScrollView {
         refreshRows();
     }
 
+    /** 点击 / OK：弹出应用主题单选题（跟随系统 / 深色 / 浅色），切换后整个应用立即换肤；← → 仍可快速切换。 */
+    private void showThemePicker() {
+        final String[] labels = PlaybackPrefs.THEME_LABELS;
+        AppDialog.singleChoice(getContext(), "应用主题", labels, prefs.getThemeMode(), new AppDialog.OnChoice() {
+            @Override
+            public void onChoice(int which) {
+                if (which < 0 || which >= labels.length || which == prefs.getThemeMode()) return;
+                prefs.setThemeMode(which);
+                refreshRows();
+                Ui.toast(getContext(), "应用主题：" + labels[which]);
+                listener.onThemeChanged();
+            }
+        });
+    }
+
+    private void cycleTheme(int dir) {
+        int n = PlaybackPrefs.THEME_LABELS.length;
+        int v = ((prefs.getThemeMode() + dir) % n + n) % n;
+        prefs.setThemeMode(v);
+        refreshRows();
+        Ui.toast(getContext(), "应用主题：" + PlaybackPrefs.THEME_LABELS[v]);
+        listener.onThemeChanged();
+    }
+
     private void doRefreshSource() {
         repo.reload();
         refreshRows();
@@ -459,6 +500,7 @@ public class SettingsTabView extends ScrollView {
         decoderRow.setValue(PlaybackPrefs.DECODER_LABELS[prefs.getDecoder()], true);
         bufferRow.setValue(PlaybackPrefs.BUFFER_LABELS[prefs.getBuffer()], true);
         failoverRow.setValue(prefs.isAutoFailover() ? "已开启" : "已关闭", prefs.isAutoFailover());
+        themeRow.setValue(PlaybackPrefs.THEME_LABELS[prefs.getThemeMode()], prefs.getThemeMode() != PlaybackPrefs.THEME_DARK);
         infoRow.setValue(repo.size() + " 个频道 · " + repo.totalLines() + " 条线路 · 更新 " + repo.updated(), false);
         if (vodInfoRow != null) vodInfoRow.setValue(
                 vodRepo.sources().size() + " 个采集源 · 内置 " + vodRepo.builtinCount() + " · 更新 " + vodRepo.updated(), false);
@@ -471,7 +513,6 @@ public class SettingsTabView extends ScrollView {
     private void refreshUpdateRow() {
         if (updateRow == null || updater == null) return;
         String repo = updater.getRepo();
-        if (updateRepoRow != null) updateRepoRow.setValue(repo.isEmpty() ? "未设置" : repo, !repo.isEmpty());
         int st = updater.getState();
         String value;
         boolean accent = false;
@@ -499,34 +540,13 @@ public class SettingsTabView extends ScrollView {
                 value = "重试";
                 break;
             default:
-                value = repo.isEmpty() ? "设置仓库" : "检查";
+                value = "检查";
                 break;
         }
         updateRow.setValue(value, accent);
         String msg = updater.getStateMessage();
-        String base = "当前 v" + appVersion() + (repo.isEmpty() ? " · 先填写 GitHub 仓库 owner/repo" : " · " + repo);
+        String base = "当前 v" + appVersion() + " · 发布仓库 " + repo;
         updateRow.setSub(msg == null || msg.isEmpty() ? base : base + " · " + msg);
-    }
-
-    private void promptUpdateRepo(final Runnable afterSave) {
-        String cur = updater.getRepo();
-        AppDialog.input(getContext(), "更新仓库地址",
-                "owner/repo 或 https://github.com/owner/repo", cur, "保存",
-                "填写存放安装包的 GitHub 仓库（例如 yourname/yunshijie）。发布新版本时在 Releases 里上传 .apk 文件，并把版本号写成 Tag（如 v1.0.9、v1.0.10）。",
-                new AppDialog.OnText() {
-                    @Override
-                    public void onText(String text) {
-                        String slug = AppUpdater.normalizeRepo(text);
-                        if (slug.isEmpty()) {
-                            Ui.toast(getContext(), "仓库格式应为 owner/repo");
-                            return;
-                        }
-                        updater.setRepo(slug);
-                        refreshRows();
-                        Ui.toast(getContext(), "更新仓库已保存：" + slug);
-                        if (afterSave != null) afterSave.run();
-                    }
-                });
     }
 
     private void onUpdateRowClick() {
@@ -538,15 +558,6 @@ public class SettingsTabView extends ScrollView {
         }
         if (st == AppUpdater.STATE_DOWNLOADING) {
             Ui.toast(getContext(), "正在下载新版本 " + Math.max(0, updater.getProgress()) + "%");
-            return;
-        }
-        if (updater.getRepo().isEmpty()) {
-            promptUpdateRepo(new Runnable() {
-                @Override
-                public void run() {
-                    doCheckUpdate();
-                }
-            });
             return;
         }
         if (st == AppUpdater.STATE_AVAILABLE) {
@@ -577,7 +588,7 @@ public class SettingsTabView extends ScrollView {
     private void doCheckUpdate() {
         updater.check(appVersion());
         refreshUpdateRow();
-        Ui.toast(getContext(), "正在检查 GitHub 最新版本…");
+        Ui.toast(getContext(), "正在从 " + AppUpdater.REPO + " 检查最新版本…");
     }
 
     public void focusDefault() {
@@ -605,8 +616,10 @@ public class SettingsTabView extends ScrollView {
                 + "软件不提供、不上传、不存储任何视频内容，所有直播源与片源均来自公开网络，版权归原作者及原平台所有；本软件仅供个人学习与自用观看，请勿用于商业用途，也请勿传播或二次分发。\n\n"
                 + "当前内置 " + repo.size() + " 个直播频道、" + repo.totalLines() + " 条直播线路（更新 " + repo.updated() + "）；"
                 + "影视采集源 " + vodRepo.sources().size() + " 个（更新 " + vodRepo.updated() + "）。\n"
-                + "若个别频道或采集源临时失效，可刷新直播源、切换其他来源，或在 我的源 中导入自己的源。";
-        AppDialog.message(getContext(), "关于云视界", msg, "知道了", null);
+                + "若个别频道或采集源临时失效，可刷新直播源、切换其他来源，或在 我的源 中导入自己的源。\n\n"
+                + "━━━━━━━━━━━━━━━━━━━━\n\n"
+                + LegalDocs.TERMS;
+        AppDialog.messageScrollable(getContext(), "关于云视界", msg, "知道了", null);
     }
 
     // ------------------------------------------------------------------ row view
@@ -631,9 +644,9 @@ public class SettingsTabView extends ScrollView {
             setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
 
             FrameLayout tile = new FrameLayout(c);
-            tile.setBackground(Ui.round(0xFF1E293B, 10, c));
+            tile.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 10, c));
             IconView iv = new IconView(c, icon);
-            iv.setColor(0xFF8BB0E5);
+            iv.setColor(AppTheme.c(0xFF8BB0E5));
             FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(Ui.dp(c, 20), Ui.dp(c, 20), Gravity.CENTER);
             tile.addView(iv, ilp);
             addView(tile, new LayoutParams(Ui.dp(c, 38), Ui.dp(c, 38)));
@@ -644,10 +657,10 @@ public class SettingsTabView extends ScrollView {
             clp.leftMargin = Ui.dp(c, 13);
             addView(col, clp);
 
-            TextView titleView = Ui.tv(c, title, 15.5f, 0xFFEEF3F9, 500);
+            TextView titleView = Ui.tv(c, title, 15.5f, AppTheme.c(0xFFEEF3F9), 500);
             col.addView(titleView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-            TextView subView = Ui.tv(c, sub, 12.5f, 0xFF7F92AA, 400);
+            TextView subView = Ui.tv(c, sub, 12.5f, AppTheme.c(0xFF7F92AA), 400);
             this.subView = subView;
             LayoutParams slp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             slp.topMargin = Ui.dp(c, 3);
@@ -667,7 +680,7 @@ public class SettingsTabView extends ScrollView {
             rowViews.add(this);
 
             if (focusable) {
-                TextView chevron = Ui.tv(c, "›", 20f, 0xFF657B93, 400);
+                TextView chevron = Ui.tv(c, "›", 20f, AppTheme.c(0xFF657B93), 400);
                 LayoutParams chlp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
                 chlp.leftMargin = Ui.dp(c, 8);
                 addView(chevron, chlp);
@@ -701,11 +714,11 @@ public class SettingsTabView extends ScrollView {
             if (!isFocusable()) {
                 valueView.setBackground(null);
                 valueView.setPadding(0, 0, 0, 0);
-                valueView.setTextColor(0xFF7F92AA);
+                valueView.setTextColor(AppTheme.c(0xFF7F92AA));
                 valueView.setTextSize(12.5f);
             } else {
-                valueView.setBackground(Ui.round(0xFF1E2530, 16, getContext()));
-                valueView.setTextColor(highlight ? 0xFF8BB0E5 : 0xFF9AA9BC);
+                valueView.setBackground(Ui.round(AppTheme.c(0xFF1E2530), 16, getContext()));
+                valueView.setTextColor(highlight ? AppTheme.c(0xFF8BB0E5) : AppTheme.c(0xFF9AA9BC));
                 valueView.setTextSize(13f);
             }
         }

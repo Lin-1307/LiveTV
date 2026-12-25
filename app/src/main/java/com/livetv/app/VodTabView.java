@@ -180,6 +180,25 @@ public class VodTabView extends FrameLayout {
     /** 历史标签页：只展示观看历史 / 继续观看，不再混在推荐网格里。 */
     private boolean historyMode = false;
 
+    // 电视端「从哪来到哪去」返回栈：记录切换标签 / 分类前所在的位置，BACK 时逐级原路返回。
+    private static final String LOC_VOD = "VOD";
+    private static final String LOC_LIVE = "LIVE";
+    private static final String LOC_SETTINGS = "SETTINGS";
+    private static final String LOC_MINE = "MINE";
+    private static final String LOC_HISTORY = "HISTORY";
+    private final java.util.ArrayList<NavLoc> navStack = new java.util.ArrayList<>();
+    private boolean restoringNav = false;
+
+    private static final class NavLoc {
+        final String mode, classId, className;
+
+        NavLoc(String mode, String classId, String className) {
+            this.mode = mode;
+            this.classId = classId;
+            this.className = className;
+        }
+    }
+
     private VodSource source;
     private final List<VodItem> items = new ArrayList<>();
     private int state = ST_IDLE;
@@ -404,6 +423,12 @@ public class VodTabView extends FrameLayout {
 
     public boolean isLiveMode() {
         return liveMode;
+    }
+
+    /** 切换应用主题后重建界面时调用：直接进入设置页（保持设置页的焦点与滚动位置）。 */
+    public void showSettingsMode() {
+        if (settingsTab == null || detailVisible) return;
+        enterSettings();
     }
 
     public boolean isSettingsMode() {
@@ -636,7 +661,7 @@ public class VodTabView extends FrameLayout {
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         View navDivider = new View(c);
-        navDivider.setBackgroundColor(0x0FFFFFFF);
+        navDivider.setBackgroundColor(AppTheme.c(0x0FFFFFFF));
         browseView.addView(navDivider, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(c, 1) / 2)));
 
         // ---- main area: grid + state overlay + 我的源 view
@@ -933,7 +958,7 @@ public class VodTabView extends FrameLayout {
         t.setGravity(Gravity.CENTER);
         t.setPadding(Ui.dp(c, 15), Ui.dp(c, 9), Ui.dp(c, 15), Ui.dp(c, 9));
         t.setBackground(Ui.chipBg(c));
-        t.setTextColor(Ui.interactiveTextColor(0xFFC4D2E2, 0xFFFFFFFF));
+        t.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFC4D2E2), 0xFFFFFFFF));
         if (focusable) {
             t.setFocusable(true);
             t.setClickable(true);
@@ -970,7 +995,7 @@ public class VodTabView extends FrameLayout {
         dtrlp.leftMargin = Ui.dp(c, 16);
         detailHead.addView(detailTitleRow, dtrlp);
 
-        detailTitle = Ui.tv(c, "", 21f, 0xFFFFFFFF, 700);
+        detailTitle = Ui.tv(c, "", 21f, AppTheme.ink(), 700);
         detailTitle.setEllipsize(TextUtils.TruncateAt.END);
         detailTitle.setMaxLines(1);
         LinearLayout.LayoutParams dtlp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
@@ -978,7 +1003,7 @@ public class VodTabView extends FrameLayout {
         detailTitleRow.addView(detailTitle, dtlp);
 
         detailBadge = makePill(c, "", false);
-        detailBadge.setTextColor(0xFF9BB9DF);
+        detailBadge.setTextColor(AppTheme.c(0xFF9BB9DF));
         detailTitleRow.addView(detailBadge);
 
         // ---- scroll host: in compact mode the poster / info / play lines scroll above the episode grid
@@ -1005,13 +1030,13 @@ public class VodTabView extends FrameLayout {
 
         detailPosterLetter = new TextView(c);
         detailPosterLetter.setGravity(Gravity.CENTER);
-        detailPosterLetter.setTextColor(0x8CBFD6F2);
+        detailPosterLetter.setTextColor(AppTheme.c(0x8CBFD6F2));
         detailPosterLetter.setTypeface(Ui.font(c, 700));
         detailPosterLetter.setTextSize(56f);
         detailPosterLetter.setIncludeFontPadding(false);
         posterBox.addView(detailPosterLetter, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        detailSource = Ui.tv(c, "", 12.5f, 0xFF8B9EB5, 400);
+        detailSource = Ui.tv(c, "", 12.5f, AppTheme.c(0xFF8B9EB5), 400);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         dslp.topMargin = Ui.dp(c, 12);
         leftCol.addView(detailSource, dslp);
@@ -1025,19 +1050,19 @@ public class VodTabView extends FrameLayout {
 
         infoCard = new LinearLayout(c);
         infoCard.setOrientation(LinearLayout.VERTICAL);
-        infoCard.setBackground(Ui.roundStroke(0xFF12151C, 18, 0x0DFFFFFF, 1f, c));
+        infoCard.setBackground(Ui.roundStroke(AppTheme.c(0xFF12151C), 18, AppTheme.c(0x0DFFFFFF), 1f, c));
         infoCard.setPadding(Ui.dp(c, 18), Ui.dp(c, 13), Ui.dp(c, 18), Ui.dp(c, 12));
         rightCol.addView(infoCard, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        detailMeta = Ui.tv(c, "", 13.5f, 0xFF9BB9DF, 500);
+        detailMeta = Ui.tv(c, "", 13.5f, AppTheme.c(0xFF9BB9DF), 500);
         infoCard.addView(detailMeta, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        detailDirector = Ui.tv(c, "", 12.5f, 0xFF8B9EB5, 400);
+        detailDirector = Ui.tv(c, "", 12.5f, AppTheme.c(0xFF8B9EB5), 400);
         LinearLayout.LayoutParams ddlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         ddlp.topMargin = Ui.dp(c, 5);
         infoCard.addView(detailDirector, ddlp);
 
-        detailActors = Ui.tv(c, "", 12.5f, 0xFF8B9EB5, 400);
+        detailActors = Ui.tv(c, "", 12.5f, AppTheme.c(0xFF8B9EB5), 400);
         LinearLayout.LayoutParams dalp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         dalp.topMargin = Ui.dp(c, 4);
         infoCard.addView(detailActors, dalp);
@@ -1051,7 +1076,7 @@ public class VodTabView extends FrameLayout {
         descSlp.topMargin = Ui.dp(c, 8);
         infoCard.addView(descScroll, descSlp);
 
-        detailDesc = Ui.multiTv(c, "", 12.5f, 0xFFC4D2E2, 400);
+        detailDesc = Ui.multiTv(c, "", 12.5f, AppTheme.c(0xFFC4D2E2), 400);
         detailDesc.setLineSpacing(Ui.dp(c, 4), 1f);
         descScroll.addView(detailDesc, new ScrollView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
@@ -1063,9 +1088,9 @@ public class VodTabView extends FrameLayout {
         ghlp.topMargin = Ui.dp(c, 12);
         rightCol.addView(groupHead, ghlp);
 
-        detailGroupLabel = Ui.tv(c, "播放线路", 13f, 0xFF8BB0E5, 600);
+        detailGroupLabel = Ui.tv(c, "播放线路", 13f, AppTheme.c(0xFF8BB0E5), 600);
         groupHead.addView(detailGroupLabel, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-        groupHint = Ui.tv(c, "  左右切换 · 按 OK 切换线路", 11.5f, 0xFF657B93, 400);
+        groupHint = Ui.tv(c, "  左右切换 · 按 OK 切换线路", 11.5f, AppTheme.c(0xFF657B93), 400);
         groupHint.setSingleLine(true);
         groupHint.setEllipsize(TextUtils.TruncateAt.END);
         groupHead.addView(groupHint, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
@@ -1087,7 +1112,7 @@ public class VodTabView extends FrameLayout {
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         // episodes
-        epLabel = Ui.tv(c, "选集", 13f, 0xFF8BB0E5, 600);
+        epLabel = Ui.tv(c, "选集", 13f, AppTheme.c(0xFF8BB0E5), 600);
         LinearLayout.LayoutParams ellp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         ellp.topMargin = Ui.dp(c, 10);
         rightCol.addView(epLabel, ellp);
@@ -1117,7 +1142,7 @@ public class VodTabView extends FrameLayout {
         epb.setIndeterminate(true);
         epb.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
         epLoadingBox.addView(epb, new LinearLayout.LayoutParams(Ui.dp(c, 26), Ui.dp(c, 26)));
-        TextView ept = Ui.tv(c, "  正在获取剧集列表…", 13f, 0xFF8B9EB5, 400);
+        TextView ept = Ui.tv(c, "  正在获取剧集列表…", 13f, AppTheme.c(0xFF8B9EB5), 400);
         epLoadingBox.addView(ept);
 
         applyDetailLayout();
@@ -1463,20 +1488,151 @@ public class VodTabView extends FrameLayout {
         sourceChip.requestFocus();
     }
 
-    /** BACK handling: detail → grid; 我的源 → grid; 电视端直播内容 → 顶部状态栏. Returns true when consumed. */
+    private NavLoc currentNavLoc() {
+        if (liveMode) return new NavLoc(LOC_LIVE, null, null);
+        if (settingsMode) return new NavLoc(LOC_SETTINGS, null, null);
+        if (mineMode) return new NavLoc(LOC_MINE, null, null);
+        if (historyMode) return new NavLoc(LOC_HISTORY, null, null);
+        return new NavLoc(LOC_VOD, selectedClassId, selectedClassName);
+    }
+
+    private static boolean sameNav(NavLoc a, NavLoc b) {
+        if (a == null || b == null) return false;
+        if (!a.mode.equals(b.mode)) return false;
+        if (!LOC_VOD.equals(a.mode)) return true;
+        return a.classId == null ? b.classId == null : a.classId.equals(b.classId);
+    }
+
+    /** 切换标签 / 分类前把当前位置压入返回栈（仅电视端使用）。 */
+    private void pushCurrentNav(NavLoc target) {
+        if (restoringNav || target == null) return;
+        NavLoc cur = currentNavLoc();
+        if (sameNav(cur, target)) return;
+        int n = navStack.size();
+        if (n == 0 || !sameNav(navStack.get(n - 1), cur)) {
+            navStack.add(cur);
+            if (navStack.size() > 24) navStack.remove(0);
+        }
+    }
+
+    /** 电视端返回：弹出上一处位置并恢复；没有上一处时返回 false（由宿主决定退出应用）。 */
+    private boolean popNavToPrevious() {
+        NavLoc cur = currentNavLoc();
+        NavLoc loc = null;
+        while (!navStack.isEmpty()) {
+            NavLoc cand = navStack.remove(navStack.size() - 1);
+            if (!sameNav(cand, cur)) {
+                loc = cand;
+                break;
+            }
+        }
+        if (loc == null) return false;
+        restoringNav = true;
+        try {
+            restoreNavLoc(loc);
+        } finally {
+            restoringNav = false;
+        }
+        return true;
+    }
+
+    /** 恢复到返回栈记录的上一个标签 / 分类，并把焦点落回对应的标签按钮或内容区。 */
+    private void restoreNavLoc(NavLoc loc) {
+        if (LOC_SETTINGS.equals(loc.mode)) {
+            if (detailVisible) showBrowse();
+            enterSettings();
+            return;
+        }
+        if (LOC_LIVE.equals(loc.mode)) {
+            if (detailVisible) showBrowse();
+            enterLive(false);
+            focusSelectedNavPill();
+            return;
+        }
+        if (LOC_MINE.equals(loc.mode)) {
+            if (liveMode) exitLive();
+            if (settingsMode) exitSettings(true);
+            historyMode = false;
+            showMine();
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    focusFirstMineAction();
+                }
+            });
+            return;
+        }
+        if (LOC_HISTORY.equals(loc.mode)) {
+            if (liveMode) exitLive();
+            if (settingsMode) exitSettings(true);
+            showHistory();
+            return;
+        }
+        // ---- 影视分类（推荐 / 电影 / 电视剧 / 综艺 ...）
+        if (liveMode) exitLive();
+        if (settingsMode) exitSettings(true);
+        if (mineMode) leaveMine();
+        if (historyMode) leaveHistory();
+        boolean sameClass = loc.classId == null ? selectedClassId == null : loc.classId.equals(selectedClassId);
+        if (sameClass && loadedOnce) {
+            grid.setVisibility(View.VISIBLE);
+            sourcesView.setVisibility(View.GONE);
+            refreshHeader();
+            refreshNavSelection();
+            rebuildRows();
+            syncStateBox();
+            refreshSourceList();
+            updateFooter();
+            focusSelectedNavPill();
+            return;
+        }
+        selectedClassId = loc.classId;
+        selectedClassName = loc.className == null || loc.className.isEmpty() ? "全部" : loc.className;
+        pendingFocusGrid = false;
+        refreshNavSelection();
+        loadFirstPage(false);
+        focusSelectedNavPill();
+    }
+
+    /**
+     * BACK handling. 影视详情 → 关闭详情回到打开它的卡片。
+     * 电视端（非 compact）所有标签遵循「从哪来到哪去」：内容区按返回先回到当前页顶部状态栏
+     * （当前源 / 刷新 / 搜索），再按返回回到上一个标签 / 分类；没有上一处时返回 false 由宿主退出应用。
+     * 手机端（compact）保持原有返回逻辑。
+     */
     public boolean handleBack() {
         if (detailVisible) {
             showBrowse();
             return true;
         }
-        if (liveMode) {
-            // 电视端直播：返回键先把焦点提到顶部状态栏（当前源 / 刷新 / 搜索）；已在状态栏时再按返回才退出
-            if (!Ui.isCompact(getContext()) && !isHeaderBarFocused()) {
+        if (!Ui.isCompact(getContext())) {
+            if (settingsMode) {
+                if (popNavToPrevious()) return true;
+                exitSettings(true);
+                focusSelectedNavPill();
+                return true;
+            }
+            if (mineMode) {
+                if (popNavToPrevious()) return true;
+                leaveMine();
+                focusSelectedNavPill();
+                return true;
+            }
+            if (historyMode) {
+                if (popNavToPrevious()) return true;
+                leaveHistory();
+                focusSelectedNavPill();
+                return true;
+            }
+            // 影视浏览 / 直播：先从内容区或标签行回到顶部状态栏，再返回上一处
+            if (!isHeaderBarFocused()) {
                 focusHeaderBar();
                 return true;
             }
-            return false;
+            return popNavToPrevious();
         }
+        // ---- 手机端（compact）原有逻辑
+        if (liveMode) return false;
         if (settingsMode) {
             exitSettings(true);
             focusSelectedNavPill();
@@ -1715,16 +1871,25 @@ public class VodTabView extends FrameLayout {
     }
 
     private void onNavClicked(String id, String label) {
+        if (NAV_MORE.equals(id)) {
+            showAllClassesDialog();
+            return;
+        }
+        if (!Ui.isCompact(getContext())) {
+            NavLoc target;
+            if (NAV_LIVE.equals(id)) target = new NavLoc(LOC_LIVE, null, null);
+            else if (NAV_SETTINGS.equals(id)) target = new NavLoc(LOC_SETTINGS, null, null);
+            else if (NAV_HISTORY.equals(id)) target = new NavLoc(LOC_HISTORY, null, null);
+            else if (NAV_MINE.equals(id)) target = new NavLoc(LOC_MINE, null, null);
+            else target = new NavLoc(LOC_VOD, NAV_ALL.equals(id) ? null : id, NAV_ALL.equals(id) ? "全部" : label);
+            pushCurrentNav(target);
+        }
         if (NAV_LIVE.equals(id)) {
             enterLive(true);
             return;
         }
         if (NAV_SETTINGS.equals(id)) {
             enterSettings();
-            return;
-        }
-        if (NAV_MORE.equals(id)) {
-            showAllClassesDialog();
             return;
         }
         // Every VOD pill leaves the 直播 / 设置 screens first.
@@ -2014,6 +2179,7 @@ public class VodTabView extends FrameLayout {
             return;
         }
         pendingFocusGrid = !liveMode && !settingsMode && !historyMode;
+        VodApi.clearPageCache();
         loadFirstPage(true);
         Ui.toast(getContext(), liveMode || settingsMode || historyMode ? "已刷新采集源" : "正在刷新当前采集源…");
     }
@@ -2057,8 +2223,11 @@ public class VodTabView extends FrameLayout {
         if (state == ST_LOADING) kind = STATE_LOADING;
         else if (state == ST_ERROR) kind = STATE_ERROR;
         else if (rows.isEmpty()) {
-            if (state == ST_READY || repo.sources().isEmpty()) kind = STATE_EMPTY;
-            else if (!loadedOnce) kind = STATE_LOADING;
+            if (state == ST_READY || repo.sources().isEmpty()) {
+                kind = STATE_EMPTY;
+            } else if (!loadedOnce) {
+                kind = STATE_LOADING;
+            }
         }
         if (kind < 0) {
             stateBox.setVisibility(View.GONE);
@@ -2071,6 +2240,9 @@ public class VodTabView extends FrameLayout {
 
     private void applyStateBox(int kind) {
         stateBoxKind = kind;
+        stateIcon.setText("📡");
+        statePaste.setVisibility(View.VISIBLE);
+        stateHealth.setVisibility(View.VISIBLE);
         if (kind == STATE_LOADING) {
             stateProgress.setVisibility(View.VISIBLE);
             stateIcon.setVisibility(View.GONE);
@@ -3549,7 +3721,7 @@ public class VodTabView extends FrameLayout {
             chip.setSingleLine(true);
             chip.setEllipsize(TextUtils.TruncateAt.END);
             chip.setGravity(Gravity.CENTER);
-            chip.setTextColor(Ui.interactiveTextColor(0xFFB9C8DA, 0xFFFFFFFF));
+            chip.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFB9C8DA), 0xFFFFFFFF));
             chip.setBackground(Ui.chipBg(c));
             chip.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
             chip.setFocusable(true);
@@ -3617,7 +3789,7 @@ public class VodTabView extends FrameLayout {
             epLabel.setClickable(false);
             epLabel.setBackground(null);
             epLabel.setPadding(0, 0, 0, 0);
-            epLabel.setTextColor(0xFF8BB0E5);
+            epLabel.setTextColor(AppTheme.c(0xFF8BB0E5));
             epLabel.setTextSize(13f);
             epLabel.setText("选集 · 共 " + epItems.size() + " 集 · 按 OK 播放，BACK 返回");
             epLoadingBox.setVisibility(View.GONE);
@@ -3638,7 +3810,7 @@ public class VodTabView extends FrameLayout {
         epAdapter.notifyDataSetChanged();
         epLabel.setFocusable(retry);
         epLabel.setClickable(retry);
-        epLabel.setTextColor(0xFF9BB9DF);
+        epLabel.setTextColor(AppTheme.c(0xFF9BB9DF));
         epLabel.setTextSize(13f);
         epLabel.setPadding(Ui.dp(getContext(), 14), Ui.dp(getContext(), 8), Ui.dp(getContext(), 14), Ui.dp(getContext(), 8));
         epLabel.setBackground(retry ? Ui.chipBg(getContext()) : null);
@@ -3770,7 +3942,9 @@ public class VodTabView extends FrameLayout {
                 boolean onChip = f == sourceChip || f == refreshChip || f == searchChip;
                 if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
                     if (onChip) {
-                        focusSelectedNavPill();
+                        // 直播界面：状态栏按下键 → 筛选按钮 → 第一个节目；其余界面 → 当前选中的标签按钮
+                        if (liveMode && liveTab != null) liveTab.focusFilter();
+                        else focusSelectedNavPill();
                         return true;
                     }
                     if (isDescendant(navRow, f)) {
@@ -4201,7 +4375,7 @@ public class VodTabView extends FrameLayout {
 
             letter = new TextView(c);
             letter.setGravity(Gravity.CENTER);
-            letter.setTextColor(0x2EFFFFFF);
+            letter.setTextColor(AppTheme.c(0x2EFFFFFF));
             letter.setTypeface(Ui.font(c, 800));
             letter.setTextSize(38f);
             letter.setIncludeFontPadding(false);
@@ -4383,7 +4557,7 @@ public class VodTabView extends FrameLayout {
             chip.setEllipsize(TextUtils.TruncateAt.END);
             chip.setPadding(Ui.dp(c, 8), Ui.dp(c, 9), Ui.dp(c, 8), Ui.dp(c, 9));
             chip.setBackground(episodeBg(c));
-            chip.setTextColor(Ui.interactiveTextColor(0xFFC4D2E2, 0xFFFFFFFF));
+            chip.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFC4D2E2), 0xFFFFFFFF));
             chip.setFocusable(true);
             chip.setClickable(true);
             chip.setFocusableInTouchMode(false);
@@ -4455,7 +4629,7 @@ public class VodTabView extends FrameLayout {
         StateListDrawable s = new StateListDrawable();
         s.addState(new int[]{android.R.attr.state_focused}, Ui.roundStroke(Ui.ACTIVE, 12, Ui.ACCENT, 1.6f, c));
         s.addState(new int[]{android.R.attr.state_pressed}, Ui.roundStroke(Ui.ACTIVE, 12, Ui.ACCENT, 1.6f, c));
-        s.addState(new int[]{}, Ui.roundStroke(0xFF1B202A, 12, 0x14FFFFFF, 1f, c));
+        s.addState(new int[]{}, Ui.roundStroke(AppTheme.c(0xFF1B202A), 12, AppTheme.c(0x14FFFFFF), 1f, c));
         return s;
     }
 
@@ -4465,7 +4639,7 @@ public class VodTabView extends FrameLayout {
 
         PosterBox(Context c) {
             super(c);
-            setBackground(Ui.round(0xFF1A2230, 12, c));
+            setBackground(Ui.round(AppTheme.c(0xFF1A2230), 12, c));
             setClipToOutline(true);
             setOutlineProvider(new ViewOutlineProvider() {
                 @Override

@@ -28,6 +28,9 @@ import android.view.WindowManager;
 public class MainActivity extends Activity {
 
     private static final int REQ_PLAYER = 1001;
+    private static final String STATE_RETHEME_SETTINGS = "retheme_to_settings";
+    /** 主题改变后重建界面：重建完成后回到设置页（原先正在设置页切换主题）。 */
+    private boolean rethemeToSettings = false;
 
     private ChannelRepository repo;
     private VodRepository vodRepo;
@@ -42,6 +45,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppTheme.apply(this);
         setupImmersiveWindow();
         repo = ChannelRepository.get(this);
         vodRepo = VodRepository.get(this);
@@ -91,6 +95,13 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onThemeChanged() {
+                AppTheme.apply(MainActivity.this);
+                rethemeToSettings = true;
+                recreate();
+            }
+
+            @Override
             public void onExitToNav() {
                 if (vodTab != null) vodTab.focusNavSelection();
             }
@@ -100,6 +111,11 @@ public class MainActivity extends Activity {
         setContentView(vodTab, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         vodTab.restoreInitialMode();
+        if (savedInstanceState != null && savedInstanceState.getBoolean(STATE_RETHEME_SETTINGS, false)) {
+            // 切换主题后重建：重新进入设置页，保持原来的浏览位置
+            rethemeToSettings = false;
+            vodTab.showSettingsMode();
+        }
         vodTab.post(new Runnable() {
             @Override
             public void run() {
@@ -118,7 +134,7 @@ public class MainActivity extends Activity {
         w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
         w.setStatusBarColor(Color.TRANSPARENT);
         w.setNavigationBarColor(Color.TRANSPARENT);
-        w.setBackgroundDrawable(new ColorDrawable(0xFF0B0E14));
+        w.setBackgroundDrawable(new ColorDrawable(AppTheme.c(0xFF0B0E14)));
         if (Build.VERSION.SDK_INT >= 29) {
             w.setStatusBarContrastEnforced(false);
             w.setNavigationBarContrastEnforced(false);
@@ -139,7 +155,14 @@ public class MainActivity extends Activity {
                 w.setAttributes(lp);
             }
         }
-        w.getDecorView().setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+        View decorView = w.getDecorView();
+        if (AppTheme.light()) {
+            // 浅色主题：状态栏 / 导航栏使用深色图标，避免白色图标融进浅色背景
+            int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decorView.setSystemUiVisibility(decorView.getSystemUiVisibility() | lightFlags);
+        }
+        decorView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
                 int l, t, r, b;
@@ -181,18 +204,37 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         vodTab.onHomeResumed();
+        // 电视端：从搜索结果进入详情 / 播放后返回，恢复被隐藏的搜索结果弹窗（聚焦上次选择的结果）
+        if (restoreSearchOnResume) {
+            restoreSearchOnResume = false;
+            if (hasHiddenSearch()) searchDlg.showAgainAtResult();
+        }
     }
 
     @Override
     protected void onPause() {
+        // 被播放器（或其他界面）盖住时记下：回来后要把隐藏的搜索结果恢复出来
+        if (hasHiddenSearch()) restoreSearchOnResume = true;
         vodTab.onHomePaused();
         super.onPause();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(STATE_RETHEME_SETTINGS, rethemeToSettings);
     }
 
     /** Rotation on phones (configChanges keeps the activity alive): re-apply responsive layouts. */
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // 跟随系统：系统深色 / 浅色切换时整个界面需要重建以套用新主题
+        if (PlayerPalette.resolve(this).light != AppTheme.light()) {
+            rethemeToSettings = settingsTab != null && vodTab != null && vodTab.isSettingsMode();
+            recreate();
+            return;
+        }
         // 搜索弹窗按竖屏尺寸布局：旋转后关闭，避免卡片被裁切
         if (searchDlg != null) {
             try {
@@ -200,6 +242,7 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
             searchDlg = null;
         }
+        restoreSearchOnResume = false;
         if (vodTab != null) {
             vodTab.onConfigChanged();
             vodTab.post(new Runnable() {
@@ -238,12 +281,28 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (vodTab.handleBack()) return;
+        if (vodTab.handleBack()) {
+            // 从详情页 / 设置等返回首页时，不再弹出被隐藏的搜索结果
+            if (hasHiddenSearch()) {
+                restoreSearchOnResume = false;
+                SearchDialog d = searchDlg;
+                searchDlg = null;
+                try {
+                    d.dismiss();
+                } catch (Throwable ignored) {}
+            }
+            return;
+        }
+        if (!Ui.isCompact(this)) {
+            // 电视端：已回到顶部状态栏且没有可回退的上一级 → 退出应用（不再固定跳回直播）
+            super.onBackPressed();
+            return;
+        }
         if (vodTab.isLiveMode()) {
             super.onBackPressed();
             return;
         }
-        // Grid (or any non-live home screen) BACK → 直播, same as the old bottom-nav behaviour.
+        // Grid (or any non-live home screen) BACK → 直播 (phone behaviour kept).
         vodTab.enterLive(true);
     }
 
@@ -280,9 +339,24 @@ public class MainActivity extends Activity {
     }
 
     private SearchDialog searchDlg;
+    /** onPause 时存在被隐藏的搜索结果弹窗 → onResume 时恢复。 */
+    private boolean restoreSearchOnResume = false;
+
+    /** 搜索结果弹窗被 hide() 隐藏但尚未 dismiss（已进入详情 / 播放）。 */
+    private boolean hasHiddenSearch() {
+        return searchDlg != null && !searchDlg.isShowing() && !searchDlg.isClosed();
+    }
 
     private void openSearch() {
-        if (searchDlg != null && searchDlg.isShowing()) return;
+        if (searchDlg != null) {
+            if (searchDlg.isShowing()) return;
+            // 残留的隐藏弹窗：先彻底关闭再重新打开
+            SearchDialog old = searchDlg;
+            searchDlg = null;
+            try {
+                old.dismiss();
+            } catch (Throwable ignored) {}
+        }
         SearchDialog dlg = new SearchDialog(this, vodRepo,
                 new SearchDialog.OnVodPicked() {
                     @Override
@@ -294,7 +368,10 @@ public class MainActivity extends Activity {
         dlg.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(android.content.DialogInterface dialog) {
-                if (searchDlg == dialog) searchDlg = null;
+                if (searchDlg == dialog) {
+                    searchDlg = null;
+                    restoreSearchOnResume = false;
+                }
             }
         });
         dlg.show();

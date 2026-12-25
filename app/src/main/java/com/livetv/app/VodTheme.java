@@ -20,35 +20,104 @@ import android.widget.TextView;
 final class VodTheme {
     private VodTheme() {}
 
-    static final int BG = 0xFF0B0E14;
-    static final int GLOW = 0xFF16233A;
-    static final int PANEL = 0xFF141A24;
-    static final int PANEL2 = 0xFF1B2330;
-    static final int TEXT = 0xFFE8EDF5;
-    static final int MUTED = 0xFF8A97AB;
-    static final int SOFT = 0xFFC4D2E2;
-    static final int FAINT = 0xFF657B93;
-    static final int ACCENT = 0xFF3EA6FF;
-    static final int ACCENT_BRIGHT = 0xFF6DC2FF;
-    static final int ACCENT_RING = 0xFFB9E0FF;
-    static final int ACCENT_DARK = 0xFF04121F;
-    static final int OK = 0xFF3DDC97;
-    static final int WARN = 0xFFFFB020;
-    static final int BAD = 0xFFFF5C5C;
-    static final int UNKNOWN = 0xFF8A97AB;
+    // 全局主题色板：默认深色；AppTheme.apply() 会按当前主题重写为深色 / 浅色对应值。
+    static int BG = 0xFF0B0E14;
+    static int GLOW = 0xFF16233A;
+    static int PANEL = 0xFF141A24;
+    static int PANEL2 = 0xFF1B2330;
+    static int TEXT = 0xFFE8EDF5;
+    static int MUTED = 0xFF8A97AB;
+    static int SOFT = 0xFFC4D2E2;
+    static int FAINT = 0xFF657B93;
+    static int ACCENT = 0xFF3EA6FF;
+    static int ACCENT_BRIGHT = 0xFF6DC2FF;
+    static int ACCENT_RING = 0xFFB9E0FF;
+    static int ACCENT_DARK = 0xFF04121F;
+    static int OK = 0xFF3DDC97;
+    static int WARN = 0xFFFFB020;
+    static int BAD = 0xFFFF5C5C;
+    static int UNKNOWN = 0xFF8A97AB;
 
-    static final int KEY_BG = 0xFF222C3A;
-    static final int KEY_BORDER = 0xFF344155;
-    static final int KEY_TEXT = 0xFFC9D4E3;
+    static int KEY_BG = 0xFF222C3A;
+    static int KEY_BORDER = 0xFF344155;
+    static int KEY_TEXT = 0xFFC9D4E3;
 
-    static final int BORDER = 0x14FFFFFF;       // rgba(255,255,255,.08)
-    static final int BORDER_SOFT = 0x0DFFFFFF;  // rgba(255,255,255,.05)
-    static final int ACCENT_SOFT = 0x663EA6FF;  // accent 40%
-    static final int DIVIDER = 0x0FFFFFFF;      // subtle row divider
+    static int BORDER = 0x14FFFFFF;       // rgba(255,255,255,.08)
+    static int BORDER_SOFT = 0x0DFFFFFF;  // rgba(255,255,255,.05)
+    static int ACCENT_SOFT = 0x663EA6FF;  // accent 40%
+    static int DIVIDER = 0x0FFFFFFF;      // subtle row divider
 
-    static final int OK_BG = 0x2E3DDC97, OK_STROKE = 0x593DDC97;
-    static final int WARN_BG = 0x2EFFB020, WARN_STROKE = 0x59FFB020;
-    static final int BAD_BG = 0x26FF5C5C, BAD_STROKE = 0x8CFF5C5C;
+    static int OK_BG = 0x2E3DDC97, OK_STROKE = 0x593DDC97;
+    static int WARN_BG = 0x2EFFB020, WARN_STROKE = 0x59FFB020;
+    static int BAD_BG = 0x26FF5C5C, BAD_STROKE = 0x8CFF5C5C;
+
+    private static boolean lightMode = false;
+
+    /** 按主题重写色板（深色恢复原始值，浅色换成白底深字 / 蓝强调配色）。 */
+    static void applyTheme(boolean light) {
+        lightMode = light;
+        if (light) {
+            BG = 0xFFE9EEF5;
+            GLOW = 0xFFD6E4F7;
+            PANEL = 0xFFFFFFFF;
+            PANEL2 = 0xFFE8EEF7;
+            TEXT = 0xFF0F172A;
+            MUTED = 0xFF56657A;
+            SOFT = 0xFF334155;
+            FAINT = 0xFF64748B;
+            ACCENT = 0xFF1677FF;
+            ACCENT_BRIGHT = 0xFF3B82F6;
+            ACCENT_RING = 0xFF9CC9FF;
+            ACCENT_DARK = 0xFFFFFFFF;
+            OK = 0xFF16A36A;
+            WARN = 0xFFD97706;
+            BAD = 0xFFDC2626;
+            UNKNOWN = 0xFF56657A;
+            KEY_BG = 0xFFE2E8F0;
+            KEY_BORDER = 0xFFCBD5E1;
+            KEY_TEXT = 0xFF334155;
+            BORDER = 0x1F0F172A;
+            BORDER_SOFT = 0x140F172A;
+            ACCENT_SOFT = 0x401677FF;
+            DIVIDER = 0x1A0F172A;
+            OK_BG = 0x2616A36A;
+            OK_STROKE = 0x5916A36A;
+            WARN_BG = 0x26D97706;
+            WARN_STROKE = 0x59D97706;
+            BAD_BG = 0x26DC2626;
+            BAD_STROKE = 0x8CDC2626;
+        } else {
+            BG = 0xFF0B0E14;
+            GLOW = 0xFF16233A;
+            PANEL = 0xFF141A24;
+            PANEL2 = 0xFF1B2330;
+            TEXT = 0xFFE8EDF5;
+            MUTED = 0xFF8A97AB;
+            SOFT = 0xFFC4D2E2;
+            FAINT = 0xFF657B93;
+            ACCENT = 0xFF3EA6FF;
+            ACCENT_BRIGHT = 0xFF6DC2FF;
+            ACCENT_RING = 0xFFB9E0FF;
+            ACCENT_DARK = 0xFF04121F;
+            OK = 0xFF3DDC97;
+            WARN = 0xFFFFB020;
+            BAD = 0xFFFF5C5C;
+            UNKNOWN = 0xFF8A97AB;
+            KEY_BG = 0xFF222C3A;
+            KEY_BORDER = 0xFF344155;
+            KEY_TEXT = 0xFFC9D4E3;
+            BORDER = 0x14FFFFFF;
+            BORDER_SOFT = 0x0DFFFFFF;
+            ACCENT_SOFT = 0x663EA6FF;
+            DIVIDER = 0x0FFFFFFF;
+            OK_BG = 0x2E3DDC97;
+            OK_STROKE = 0x593DDC97;
+            WARN_BG = 0x2EFFB020;
+            WARN_STROKE = 0x59FFB020;
+            BAD_BG = 0x26FF5C5C;
+            BAD_STROKE = 0x8CFF5C5C;
+        }
+    }
 
     static final int STATUS_OK = 0;
     static final int STATUS_WARN = 1;
@@ -127,14 +196,18 @@ final class VodTheme {
 
     static GradientDrawable posterGradient(float radiusDp, Context c) {
         GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF1D2A3D, 0xFF101722});
+                lightMode ? new int[]{0xFFE2E8F0, 0xFFCBD5E1} : new int[]{0xFF1D2A3D, 0xFF101722});
         d.setShape(GradientDrawable.RECTANGLE);
         d.setCornerRadius(Ui.dpf(c, radiusDp));
         return d;
     }
 
-    /** Bottom-up black scrim behind a card title (transparent → rgba(0,0,0,.88)). */
+    /** Poster bottom preset title scrim: dark theme black scrim, light theme white scrim (dark title text). */
     static GradientDrawable metaGradient() {
+        if (lightMode) {
+            return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0x00FFFFFF, 0xD9FFFFFF, 0xF7FFFFFF});
+        }
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x00000000, 0x8C000000, 0xE0000000});
     }
@@ -208,8 +281,8 @@ final class VodTheme {
     /** Accent filled button (.btn.primary): dark text, focus ring + slight scale. */
     static StateListDrawable primaryBtnBg(Context c) {
         StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, stroke(0xFF5AB7FF, 10, 0xFFD3EBFF, 2f, c));
-        s.addState(new int[]{android.R.attr.state_pressed}, stroke(0xFF5AB7FF, 10, 0xFFD3EBFF, 2f, c));
+        s.addState(new int[]{android.R.attr.state_focused}, stroke(AppTheme.c(0xFF5AB7FF), 10, AppTheme.c(0xFFD3EBFF), 2f, c));
+        s.addState(new int[]{android.R.attr.state_pressed}, stroke(AppTheme.c(0xFF5AB7FF), 10, AppTheme.c(0xFFD3EBFF), 2f, c));
         s.addState(new int[]{}, stroke(ACCENT, 10, 0x00000000, 1f, c));
         return s;
     }
@@ -299,7 +372,7 @@ final class VodTheme {
             badge.setBackground(dashStroke(BAD_BG, 6, BAD_STROKE, 1f, 2.5f, 2f, c));
             badge.setTextColor(BAD);
         } else {
-            badge.setBackground(stroke(0x2E8A97AB, 6, 0x598A97AB, 1f, c));
+            badge.setBackground(stroke(AppTheme.c(0x2E8A97AB), 6, AppTheme.c(0x598A97AB), 1f, c));
             badge.setTextColor(UNKNOWN);
         }
     }

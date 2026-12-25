@@ -87,8 +87,8 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.VH> {
 
         TextView icon = new TextView(c);
         icon.setGravity(Gravity.CENTER);
-        icon.setBackground(Ui.round(0xFF1E293B, 12, c));
-        icon.setTextColor(0xFF9BB9DF);
+        icon.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 12, c));
+        icon.setTextColor(AppTheme.c(0xFF9BB9DF));
         icon.setTypeface(Ui.font(c, 700));
         icon.setTextSize(16f);
         icon.setSingleLine(true);
@@ -101,10 +101,10 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.VH> {
         ilp.leftMargin = Ui.dp(c, 13);
         row.addView(info, ilp);
 
-        TextView name = Ui.tv(c, "", 15f, 0xFFEEF3F9, 600);
+        TextView name = Ui.tv(c, "", 15f, AppTheme.c(0xFFEEF3F9), 600);
         info.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView sub = Ui.tv(c, "", 12f, 0xFF7F92AA, 400);
+        TextView sub = Ui.tv(c, "", 12f, AppTheme.c(0xFF7F92AA), 400);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = Ui.dp(c, 4);
         info.addView(sub, slp);

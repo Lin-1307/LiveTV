@@ -2,8 +2,8 @@ package com.livetv.app;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,10 +23,13 @@ import android.widget.TextView;
 import java.util.Locale;
 
 /**
- * 手机全屏横屏播放触摸手势（仅 compact + 横屏生效，电视端 / 竖屏不拦截，仍走原有手势）：
- * - 左半屏上下滑动：亮度；右半屏上下滑动：音量；
- * - 水平滑动：影视播放器快进 / 快退（松开后跳转），直播播放器不拦截，仍由原逻辑左右滑动换台。
- * 结束时在屏幕中央短暂显示应用风格 HUD。
+ * 手机全屏播放触摸手势（仅 compact 生效，电视端不拦截，仍走原有遥控器手势）：
+ * - 横屏：左半屏上下滑动 = 亮度；右半屏上下滑动 = 音量；水平滑动 = 影视快进 / 快退（松开后跳转），
+ *   直播播放器不拦截，仍由原逻辑左右滑动换台；
+ * - 任一方向（影视竖屏 / 横屏均可）：按住屏幕不动约 0.4 秒 = 3x 倍速播放，松开立即恢复设置倍速；
+ *   按住后若明显移动则取消加速并恢复，不误触发其他手势；
+ * 长按 3x 加速全程静默生效，不弹出任何提示 / 浮层 / 对话框（仅倍速标签随之变化）；
+ * 亮度 / 音量 / 快进快退结束时在屏幕中央短暂显示跟随播放器主题的 HUD。
  */
 public class PhoneGestureHelper {
     private static final String TAG = "LiveTV";
@@ -35,10 +38,13 @@ public class PhoneGestureHelper {
     private static final int MODE_BRIGHT = 2;
     private static final int MODE_VOLUME = 3;
     private static final int MODE_SEEK = 4;
+    private static final int MODE_TURBO = 5;
 
     /** 水平滑动整屏宽度对应的快进 / 快退时长。 */
     private static final float SEEK_MAX_MS_PER_SCREEN = 90000f;
     private static final float BRIGHT_MIN = 0.02f;
+    /** 长按触发 3x 的倍速。 */
+    private static final float TURBO_SPEED = 3.0f;
 
     public interface Callbacks {
         /** 当前是否允许触摸手势（如选集面板打开时禁用）。 */
@@ -53,6 +59,15 @@ public class PhoneGestureHelper {
 
         /** 松手后提交快进 / 快退（目标位置，相对起点的毫秒差）。 */
         void onSeekCommit(long targetMs, int deltaMs);
+
+        /** 当前是否允许按住 3x（正在播放且未暂停 / 未出错）。 */
+        boolean canTurbo();
+
+        /** 长按不动触发：切到 3.0x 播放；返回是否成功。 */
+        boolean enterTurbo();
+
+        /** 松开 / 取消 / 移动：恢复用户设置的倍速。 */
+        void exitTurbo();
     }
 
     private final Activity act;
@@ -61,15 +76,20 @@ public class PhoneGestureHelper {
     private final Callbacks cb;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final int touchSlop;
+    private final int holdTimeout;
+    private final float holdCancelSlop;
 
     private int mode = MODE_NONE;
     private boolean claimed = false;
+    private boolean holdPending = false;
+    private boolean turboActive = false;
     private float downX, downY;
     private int deltaMs = 0;
     private long startPos = 0L, duration = 0L, targetMs = 0L;
     private float startBrightness = 0.5f;
     private int startVolume = 0, maxVolume = 1;
 
+    private PlayerPalette palette;
     private LinearLayout hud;
     private TextView hudTitle, hudValue;
     private ProgressBar hudBar;
@@ -81,24 +101,67 @@ public class PhoneGestureHelper {
         }
     };
 
+    private final Runnable holdRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!holdPending || mode != MODE_NONE || !Ui.isCompact(act)) return;
+            holdPending = false;
+            if (cb == null || !cb.gesturesEnabled() || !cb.canTurbo()) return;
+            if (cb.enterTurbo()) {
+                turboActive = true;
+                mode = MODE_TURBO;
+                claimed = true;
+                // 长按 3x 静默生效：不弹 HUD / 提示 / 对话框
+                Log.w(TAG, "phone gesture hold 3x start");
+            }
+        }
+    };
+
     public PhoneGestureHelper(Activity act, View root, boolean seekMode, Callbacks cb) {
         this.act = act;
         this.root = root;
         this.seekMode = seekMode;
         this.cb = cb;
         this.touchSlop = Math.max(1, ViewConfiguration.get(act).getScaledTouchSlop());
+        this.holdTimeout = Math.max(320, ViewConfiguration.getLongPressTimeout());
+        this.holdCancelSlop = touchSlop * 1.6f;
     }
 
-    /** 仅手机模式（smallestScreenWidthDp < 600）且横屏时生效。 */
+    /** 仅手机模式（smallestScreenWidthDp < 600）且横屏时启用亮度 / 音量 / 进度手势。 */
     public boolean isActive() {
         return Ui.isCompact(act)
                 && act.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
-    /** 隐藏 HUD（退出播放器等场景可调用）。 */
+    /** 隐藏 HUD 并取消进行中的长按 / 3x 加速（退出播放器等场景可调用）。 */
     public void dismiss() {
+        cancelHoldPending();
+        mode = MODE_NONE;
+        claimed = false;
+        if (turboActive) {
+            endTurbo();
+            Log.w(TAG, "phone gesture hold 3x cancel (dismiss)");
+        }
         handler.removeCallbacks(hudHideRunnable);
         if (hud != null) hud.setVisibility(View.GONE);
+    }
+
+    /**
+     * 取消待触发的长按与正在进行的 3x 加速（切集 / 暂停 / 出错时调用），恢复调用方设置的倍速。
+     * 与 {@link #dismiss()} 不同，不重置其他滑动状态。
+     */
+    public void cancelTurbo() {
+        cancelHoldPending();
+        if (mode == MODE_TURBO) {
+            // 仍在本次触摸中：吞掉剩余事件，避免松手时误触发点按或切集
+            mode = MODE_GIVEUP;
+        }
+        if (turboActive) {
+            endTurbo();
+            Log.w(TAG, "phone gesture hold 3x cancel");
+        }
+        handler.removeCallbacks(hudHideRunnable);
+        if (hud != null && mode == MODE_NONE) hud.setVisibility(View.GONE);
     }
 
     /**
@@ -106,32 +169,69 @@ public class PhoneGestureHelper {
      * 调用方不应再把它交给原来的 GestureDetector（避免同时触发点按 / 切换选集）。
      */
     public boolean onTouchEvent(MotionEvent ev) {
-        if (!isActive()) return false;
+        // 电视端（非 compact）不拦截任何触摸逻辑
+        if (!Ui.isCompact(act)) return false;
+        final boolean land = isActive();
         switch (ev.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                if (cb != null && !cb.gesturesEnabled()) return false;
+            case MotionEvent.ACTION_DOWN: {
+                cancelHoldPending();
+                if (turboActive) endTurbo();
                 mode = MODE_NONE;
                 claimed = false;
                 deltaMs = 0;
                 targetMs = 0L;
                 downX = ev.getX();
                 downY = ev.getY();
+                if (cb != null && !cb.gesturesEnabled()) return false;
+                if (cb != null && cb.canTurbo()) {
+                    holdPending = true;
+                    handler.postDelayed(holdRunnable, holdTimeout);
+                }
                 return false;
+            }
 
-            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                cancelHoldPending();
+                if (mode == MODE_TURBO || turboActive) {
+                    // 长按加速中落下第二根手指：取消加速并恢复设置倍速
+                    endTurbo();
+                    mode = MODE_GIVEUP;
+                    claimed = true;
+                    Log.w(TAG, "phone gesture hold 3x cancel (multi-touch)");
+                    return true;
+                }
+                if (mode == MODE_NONE && !claimed) {
+                    if (!land) return false;
+                    mode = MODE_GIVEUP;
+                    return false;
+                }
                 // 多指触摸：放弃本次手势，不提交快进 / 快退；后续事件也不再交给原 GestureDetector
                 handler.removeCallbacks(hudHideRunnable);
                 if (hud != null) hud.setVisibility(View.GONE);
                 mode = MODE_GIVEUP;
                 return claimed;
+            }
 
             case MotionEvent.ACTION_MOVE: {
                 if (mode == MODE_GIVEUP) return claimed;
                 float dx = ev.getX() - downX;
                 float dy = ev.getY() - downY;
+                if (mode == MODE_TURBO) {
+                    float dist = Math.max(Math.abs(dx), Math.abs(dy));
+                    if (dist > holdCancelSlop) {
+                        // 按住后明显移动：视为不再“按住不动”，取消加速并恢复设置倍速
+                        endTurbo();
+                        mode = MODE_GIVEUP;
+                        Log.w(TAG, "phone gesture hold 3x cancel (moved " + Math.round(dist) + "px)");
+                    }
+                    return true;
+                }
                 if (mode == MODE_NONE) {
                     float ax = Math.abs(dx), ay = Math.abs(dy);
-                    if (Math.max(ax, ay) < touchSlop) return false;
+                    float max = Math.max(ax, ay);
+                    if (holdPending && max >= touchSlop) cancelHoldPending();
+                    if (max < touchSlop) return false;
+                    if (!land) return false;
                     if (ax > ay * 1.2f) {
                         if (seekMode && cb != null && cb.allowSeek()) {
                             duration = cb.durationMs();
@@ -186,10 +286,19 @@ public class PhoneGestureHelper {
             }
 
             case MotionEvent.ACTION_UP: {
+                cancelHoldPending();
+                if (mode == MODE_TURBO) {
+                    mode = MODE_NONE;
+                    claimed = false;
+                    endTurbo();
+                    Log.w(TAG, "phone gesture hold 3x end");
+                    return true;
+                }
                 boolean wasClaimed = claimed;
                 int m = mode;
                 mode = MODE_NONE;
                 claimed = false;
+                if (turboActive) endTurbo();
                 if (!wasClaimed) return false;
                 if (m == MODE_SEEK) {
                     boolean moved = Math.abs(deltaMs) >= 1000;
@@ -208,15 +317,35 @@ public class PhoneGestureHelper {
             }
 
             case MotionEvent.ACTION_CANCEL: {
+                cancelHoldPending();
+                if (mode == MODE_TURBO) {
+                    mode = MODE_NONE;
+                    claimed = false;
+                    endTurbo();
+                    Log.w(TAG, "phone gesture hold 3x cancel");
+                    return true;
+                }
                 boolean wasClaimed = claimed;
                 mode = MODE_NONE;
                 claimed = false;
+                if (turboActive) endTurbo();
                 handler.removeCallbacks(hudHideRunnable);
                 if (hud != null) hud.setVisibility(View.GONE);
                 return wasClaimed;
             }
         }
         return false;
+    }
+
+    private void cancelHoldPending() {
+        holdPending = false;
+        handler.removeCallbacks(holdRunnable);
+    }
+
+    private void endTurbo() {
+        if (!turboActive) return;
+        turboActive = false;
+        if (cb != null) cb.exitTurbo();
     }
 
     // ---------------------------------------------------------------- brightness / volume
@@ -247,7 +376,7 @@ public class PhoneGestureHelper {
         } catch (Throwable ignored) {}
     }
 
-    // ---------------------------------------------------------------- HUD
+    // ---------------------------------------------------------------- HUD (theme-aware)
 
     private int screenWidth() {
         int w = root.getWidth();
@@ -257,6 +386,19 @@ public class PhoneGestureHelper {
     private int screenHeight() {
         int h = root.getHeight();
         return h > 0 ? h : act.getResources().getDisplayMetrics().heightPixels;
+    }
+
+    /** 主题切换（跟随系统 / 深色 / 浅色）时就地刷新 HUD 配色。 */
+    public void refreshTheme() {
+        palette = PlayerPalette.resolve(act);
+        if (hud == null) return;
+        hud.setBackground(palette.hudBg(act));
+        if (hudTitle != null) hudTitle.setTextColor(palette.hudTitle);
+        if (hudValue != null) hudValue.setTextColor(palette.hudValue);
+        if (hudBar != null) {
+            hudBar.setProgressTintList(ColorStateList.valueOf(palette.accent));
+            hudBar.setProgressBackgroundTintList(ColorStateList.valueOf(palette.hudTrack));
+        }
     }
 
     private void showHud(String title, String value, int progress) {
@@ -283,8 +425,6 @@ public class PhoneGestureHelper {
         hud.setGravity(Gravity.CENTER);
         hud.setMinimumWidth(Ui.dp(c, 156));
         hud.setPadding(Ui.dp(c, 20), Ui.dp(c, 13), Ui.dp(c, 20), Ui.dp(c, 14));
-        // 与 AppDialog / 设置面板一致的深蓝玻璃卡片，叠在状态栏遮罩与播放器控制层之上
-        hud.setBackground(Ui.roundStroke(0xF2141A24, 16, 0x403EA6FF, 1.1f, c));
         hud.setElevation(Ui.dp(c, 8));
         hud.setClickable(false);
         hud.setFocusable(false);
@@ -307,8 +447,6 @@ public class PhoneGestureHelper {
         hudBar = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
         hudBar.setMax(1000);
         hudBar.setProgress(0);
-        hudBar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF3EA6FF));
-        hudBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x33FFFFFF));
         hudBar.setPadding(0, 0, 0, 0);
         hudBar.setFocusable(false);
         hudBar.setClickable(false);
@@ -320,6 +458,7 @@ public class PhoneGestureHelper {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         ((ViewGroup) root).addView(hud, lp);
+        refreshTheme();
     }
 
     private static float clamp(float v, float lo, float hi) {

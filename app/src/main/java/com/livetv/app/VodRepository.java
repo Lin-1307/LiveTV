@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * 影视 source catalog, source health, watch history and config import.
@@ -73,8 +74,16 @@ public class VodRepository {
             "http://xhztv.top/xhz",
             // 多仓
             "https://www.iyouhun.com/tv/dc",
-            "http://xhztv.top/dc/"
+            "http://xhztv.top/dc/",
+            // 用户指定点播配置：影视仓多仓合集（multi-vod.json → 11 个点播仓）与 leonxu 精简点播配置（26 个 MacCMS 站点）
+            "https://cdn.jsdelivr.net/gh/tarynwyj/yingshicang-confi-self@main/multi-vod.json",
+            "https://cdn.jsdelivr.net/gh/leonxu-ai/tvbox-src@main/config.json"
     };
+
+    /** 发现 / 导入时跳过明显属于成人内容的站点名（用户仍可手动粘贴导入自己的源）。 */
+    private static final Pattern ADULT_SITE_NAME = Pattern.compile(
+            "(?i)(伦理|福利|情色|色情|成人|里番|有码|无码|自拍|偷拍|探花|约炮|换脸|人妻|熟女|萝莉|嫩模|丝袜|制服|强奸|乱伦|变态|人兽|另类|三级|激情|写真|奶香|黑料|吃瓜|网红|主播|视频秀|抖阴|麻豆|东京热|加勒比|一本道|福利姬|后宫|小鸡|鸡坤|少妇|淫|女优|porn|hentai|xxx|18\\+|🔞|av解说|日本AV|欧美AV|国产AV|精品下|jingpinx)");
+
 
     private static VodRepository instance;
 
@@ -397,6 +406,22 @@ public class VodRepository {
         tries.add(u);
         String inner = stripProxy(u);
         if (!inner.equals(u) && (inner.startsWith("http://") || inner.startsWith("https://"))) tries.add(inner);
+        // 传输层 / 协议优化：CDN 与 raw 地址互为备用；jsDelivr 节点不通时自动改用 fastly / gcore / raw.githubusercontent
+        String cdnTag = "cdn.jsdelivr.net/gh/";
+        String fastlyTag = "fastly.jsdelivr.net/gh/";
+        if (u.contains(cdnTag)) {
+            tries.add(u.replace("cdn.jsdelivr.net", "fastly.jsdelivr.net"));
+            tries.add(u.replace("cdn.jsdelivr.net", "gcore.jsdelivr.net"));
+            String rest = u.substring(u.indexOf(cdnTag) + cdnTag.length());
+            int at = rest.indexOf('@');
+            int slash = at > 0 ? rest.indexOf('/', at) : -1;
+            if (at > 0 && slash > at) {
+                tries.add("https://raw.githubusercontent.com/" + rest.substring(0, at) + "/"
+                        + rest.substring(at + 1, slash) + "/" + rest.substring(slash + 1));
+            }
+        } else if (u.contains(fastlyTag)) {
+            tries.add(u.replace("fastly.jsdelivr.net", "cdn.jsdelivr.net"));
+        }
         if (u.startsWith("https://raw.githubusercontent.com/")) {
             tries.add(MIRROR_PREFIX + u);
             tries.add("https://gh-proxy.com/" + u);
@@ -450,6 +475,8 @@ public class VodRepository {
             if (s == null) continue;
             int type = s.optInt("type", -1);
             if (type != 1) continue; // type 3 spider sites need the TVBox JS runtime
+            String rawName = s.optString("name", "");
+            if (ADULT_SITE_NAME.matcher(rawName).find()) continue;
             String api = s.optString("api", "").trim();
             if (!VodSource.isCmsApi(api)) continue;
             String base = VodSource.normalizeBase(api);

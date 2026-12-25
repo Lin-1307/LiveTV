@@ -5,8 +5,8 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -15,6 +15,8 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -42,12 +44,14 @@ public final class AppDialog extends Dialog {
     private final Context c;
     private final boolean compact;
     private final DisplayMetrics dm;
+    private final PlayerPalette pal;
 
     private AppDialog(Context c) {
         super(c, android.R.style.Theme_Translucent_NoTitleBar);
         this.c = c;
         this.compact = Ui.isCompact(c);
         this.dm = c.getResources().getDisplayMetrics();
+        this.pal = PlayerPalette.forDialog(c);
     }
 
     // ================================================================ public builders
@@ -72,24 +76,24 @@ public final class AppDialog extends Dialog {
             LinearLayout row = new LinearLayout(c);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(rowBg(c, selected));
+            row.setBackground(d.pal.dialogRowBg(c));
             row.setPadding(Ui.dp(c, 14), Ui.dp(c, 11), Ui.dp(c, 14), Ui.dp(c, 11));
             row.setMinimumHeight(rowH);
             row.setFocusable(true);
             row.setClickable(true);
             row.setSelected(selected);
 
-            TextView mark = Ui.tv(c, selected ? "✓" : "", 16f, VodTheme.ACCENT, 700);
+            TextView mark = Ui.tv(c, selected ? "✓" : "", 16f, d.pal.accent, 700);
             mark.setGravity(Gravity.CENTER);
             mark.setIncludeFontPadding(false);
-            mark.setTextColor(rowTextColor(selected, true));
+            mark.setTextColor(d.rowTextColor(selected, true));
             row.addView(mark, new LinearLayout.LayoutParams(Ui.dp(c, 24), LinearLayout.LayoutParams.WRAP_CONTENT));
 
             TextView label = Ui.tv(c, labels[i] == null ? "" : labels[i], 14.5f,
-                    selected ? VodTheme.TEXT : VodTheme.SOFT, selected ? 600 : 500);
+                    selected ? d.pal.text : d.pal.soft, selected ? 600 : 500);
             label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);
-            label.setTextColor(rowTextColor(selected, false));
+            label.setTextColor(d.rowTextColor(selected, false));
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             llp.leftMargin = Ui.dp(c, 6);
             row.addView(label, llp);
@@ -133,14 +137,27 @@ public final class AppDialog extends Dialog {
 
     /** Scrollable message dialog (e.g. 关于云视界). */
     public static AppDialog message(Context c, String title, String message, String positiveLabel, final Runnable onPositive) {
+        return messageImpl(c, title, message, positiveLabel, onPositive, false);
+    }
+
+    /**
+     * Scrollable long-text dialog (用户协议与免责声明): on TV the scroll area itself takes focus
+     * first so D-pad / OK page through the text; once the end is reached DOWN moves to 知道了.
+     */
+    public static AppDialog messageScrollable(Context c, String title, String message, String positiveLabel, final Runnable onPositive) {
+        return messageImpl(c, title, message, positiveLabel, onPositive, true);
+    }
+
+    private static AppDialog messageImpl(Context c, String title, String message, String positiveLabel, final Runnable onPositive, boolean dpadScroll) {
         final AppDialog d = new AppDialog(c);
         FrameLayout root = d.newRoot();
         LinearLayout card = d.createCard(root, 560);
         d.addHeader(card, title);
 
-        TextView body = Ui.tv(c, message == null ? "" : message, d.compact ? 14f : 14.5f, VodTheme.SOFT, 400);
+        TextView body = Ui.multiTv(c, message == null ? "" : message, d.compact ? 14f : 14.5f, d.pal.soft, 400);
         body.setLineSpacing(Ui.dp(c, 4), 1f);
         MaxScrollView sv = new MaxScrollView(c, d.bodyMaxHeight(0.56f, d.compact ? 230 : 270));
+        if (dpadScroll) sv.enableDpadScroll();
         sv.addView(body, new FrameLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(
@@ -159,7 +176,7 @@ public final class AppDialog extends Dialog {
         });
         btns.addView(ok);
 
-        d.showWith(root, ok, false, false);
+        d.showWith(root, dpadScroll ? sv : ok, false, false);
         return d;
     }
 
@@ -174,13 +191,13 @@ public final class AppDialog extends Dialog {
         final EditText input = new EditText(c);
         input.setSingleLine(true);
         input.setTextSize(d.compact ? 14.5f : 15f);
-        input.setTextColor(VodTheme.TEXT);
-        input.setHintTextColor(VodTheme.FAINT);
+        input.setTextColor(d.pal.text);
+        input.setHintTextColor(d.pal.faint);
         input.setHint(hint == null ? "" : hint);
         input.setTypeface(Ui.font(c, 400));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        input.setBackground(inputBg(c));
+        input.setBackground(d.pal.dialogInputBg(c));
         input.setPadding(Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 12));
         input.setFocusable(true);
         input.setFocusableInTouchMode(true);
@@ -194,7 +211,7 @@ public final class AppDialog extends Dialog {
         card.addView(input, ilp);
 
         if (help != null && !help.isEmpty()) {
-            TextView helpView = Ui.tv(c, help, 12f, VodTheme.MUTED, 400);
+            TextView helpView = Ui.tv(c, help, 12f, d.pal.muted, 400);
             helpView.setLineSpacing(Ui.dp(c, 3), 1f);
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -289,13 +306,13 @@ public final class AppDialog extends Dialog {
         int padV = Ui.dp(c, compact ? 14 : 20);
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = Ui.gradientStroke(new int[]{0xFF172231, 0xFF11161F},
-                GradientDrawable.Orientation.TOP_BOTTOM, 22, 0x332F4B6E, 1.2f, c);
-        card.setBackground(bg);
+        card.setBackground(pal.dialogCardBg(c));
         card.setPadding(padH, padV, padH, padV);
         card.setClickable(true);
-        card.setClipChildren(false);
-        card.setClipToPadding(false);
+        // 保持默认的 clipChildren=true：卡片关闭裁剪会把 RenderNode.setClipToBounds(false) 传给子视图
+        // （Android 14+），导致滚动区域里的长文本溢出并盖住弹窗标题与按钮。
+        card.setClipChildren(true);
+        card.setClipToPadding(true);
         int w = Math.min(Ui.dp(c, widthDp), dm.widthPixels - Ui.dp(c, compact ? 28 : 120));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
@@ -311,22 +328,22 @@ public final class AppDialog extends Dialog {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         View bar = new View(c);
-        bar.setBackground(Ui.round(VodTheme.ACCENT, 2, c));
+        bar.setBackground(Ui.round(pal.accent, 2, c));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Ui.dp(c, 4), Ui.dp(c, 18));
         blp.rightMargin = Ui.dp(c, 10);
         head.addView(bar, blp);
 
-        TextView titleView = Ui.tv(c, title == null ? "" : title, compact ? 18f : 19.5f, VodTheme.TEXT, 700);
+        TextView titleView = Ui.tv(c, title == null ? "" : title, compact ? 18f : 19.5f, pal.text, 700);
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         head.addView(titleView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView close = Ui.tv(c, "✕", 13f, VodTheme.MUTED, 600);
+        TextView close = Ui.tv(c, "✕", 13f, pal.muted, 600);
         close.setGravity(Gravity.CENTER);
         close.setIncludeFontPadding(false);
         close.setFocusable(true);
         close.setClickable(true);
-        close.setBackground(closeBg(c));
+        close.setBackground(closeBg());
         close.setTextColor(closeTextColor());
         close.setPadding(Ui.dp(c, 9), Ui.dp(c, 7), Ui.dp(c, 9), Ui.dp(c, 7));
         close.setOnClickListener(new View.OnClickListener() {
@@ -364,8 +381,8 @@ public final class AppDialog extends Dialog {
         b.setPadding(Ui.dp(c, 22), Ui.dp(c, 11), Ui.dp(c, 22), Ui.dp(c, 11));
         b.setFocusable(true);
         b.setClickable(true);
-        b.setBackground(primary ? VodTheme.primaryBtnBg(c) : VodTheme.secondaryBtnBg(c));
-        b.setTextColor(primary ? ColorStateList.valueOf(VodTheme.ACCENT_DARK) : VodTheme.secondaryBtnText());
+        b.setBackground(primary ? pal.primaryBtnBg(c) : pal.secondaryBtnBg(c));
+        b.setTextColor(primary ? ColorStateList.valueOf(pal.accentDark) : pal.secondaryBtnText());
         VodTheme.attachFocusScale(b, 1.04f, 0f);
         return b;
     }
@@ -382,16 +399,60 @@ public final class AppDialog extends Dialog {
         Window w = getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
+                    | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             WindowManager.LayoutParams lp = w.getAttributes();
             lp.width = WindowManager.LayoutParams.MATCH_PARENT;
             lp.height = WindowManager.LayoutParams.MATCH_PARENT;
-            lp.dimAmount = 0.72f;
-            w.setAttributes(lp);
-            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            lp.dimAmount = AppTheme.light() ? 0.42f : 0.72f;
+            if (Build.VERSION.SDK_INT >= 28) {
+                lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                        ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                // 沉浸式全屏：状态栏 / 导航栏区域也由弹窗自己铺底，避免浅色主题下弹窗打开时系统栏变黑
+                // （输入框弹窗仍让出输入法高度，卡片居中在键盘上方）
+                lp.setFitInsetsTypes(adjustResize ? WindowInsets.Type.ime() : 0);
+                w.setDecorFitsSystemWindows(false);
+            } else {
+                View decor = w.getDecorView();
+                decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            }
             if (adjustResize) {
                 w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                         | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+            }
+            w.setAttributes(lp);
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 29) {
+                w.setStatusBarContrastEnforced(false);
+                w.setNavigationBarContrastEnforced(false);
+            }
+            boolean light = AppTheme.light();
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController ctl = w.getInsetsController();
+                if (ctl != null) {
+                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ctl.setSystemBarsAppearance(light ? mask : 0, mask);
+                }
+            } else {
+                View decor = w.getDecorView();
+                int vis = decor.getSystemUiVisibility();
+                if (light) {
+                    vis |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    if (Build.VERSION.SDK_INT >= 26) vis |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                } else {
+                    vis &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+                }
+                decor.setSystemUiVisibility(vis);
             }
         }
         show();
@@ -412,59 +473,16 @@ public final class AppDialog extends Dialog {
 
     // ================================================================ drawables / colors
 
-    private static StateListDrawable rowBg(Context c, boolean selected) {
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused},
-                VodTheme.stroke(VodTheme.ACCENT, 12, VodTheme.ACCENT_RING, 2f, c));
-        s.addState(new int[]{android.R.attr.state_pressed},
-                VodTheme.stroke(VodTheme.ACCENT, 12, VodTheme.ACCENT_RING, 2f, c));
-        s.addState(new int[]{android.R.attr.state_selected},
-                VodTheme.stroke(0xFF16283F, 12, VodTheme.ACCENT_SOFT, 1.4f, c));
-        s.addState(new int[]{},
-                VodTheme.stroke(0xFF171E29, 12, 0x14FFFFFF, 1f, c));
-        return s;
+    private ColorStateList rowTextColor(boolean selected, boolean mark) {
+        return pal.dialogRowText(selected, mark);
     }
 
-    private static ColorStateList rowTextColor(boolean selected, boolean mark) {
-        int normal = mark ? (selected ? VodTheme.ACCENT : 0x00000000)
-                : (selected ? VodTheme.TEXT : VodTheme.SOFT);
-        return new ColorStateList(
-                new int[][]{
-                        new int[]{android.R.attr.state_focused},
-                        new int[]{android.R.attr.state_pressed},
-                        new int[]{}
-                },
-                new int[]{VodTheme.ACCENT_DARK, VodTheme.ACCENT_DARK, normal});
+    private StateListDrawable closeBg() {
+        return pal.dialogCloseBg(c);
     }
 
-    private static StateListDrawable inputBg(Context c) {
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused},
-                Ui.roundStroke(0xFF10151F, 12, VodTheme.ACCENT, 1.6f, c));
-        s.addState(new int[]{},
-                Ui.roundStroke(0xFF10151F, 12, 0x33FFFFFF, 1f, c));
-        return s;
-    }
-
-    private static StateListDrawable closeBg(Context c) {
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused},
-                Ui.roundStroke(VodTheme.ACCENT, 10, VodTheme.ACCENT_RING, 1.6f, c));
-        s.addState(new int[]{android.R.attr.state_pressed},
-                Ui.roundStroke(VodTheme.ACCENT, 10, VodTheme.ACCENT_RING, 1.6f, c));
-        s.addState(new int[]{},
-                Ui.roundStroke(VodTheme.PANEL2, 10, 0x14FFFFFF, 1f, c));
-        return s;
-    }
-
-    private static ColorStateList closeTextColor() {
-        return new ColorStateList(
-                new int[][]{
-                        new int[]{android.R.attr.state_focused},
-                        new int[]{android.R.attr.state_pressed},
-                        new int[]{}
-                },
-                new int[]{VodTheme.ACCENT_DARK, VodTheme.ACCENT_DARK, VodTheme.MUTED});
+    private ColorStateList closeTextColor() {
+        return pal.dialogCloseText();
     }
 
     // ================================================================ misc
@@ -493,7 +511,8 @@ public final class AppDialog extends Dialog {
             setVerticalScrollBarEnabled(false);
             setOverScrollMode(View.OVER_SCROLL_NEVER);
             setFocusable(false);
-            setClipToPadding(false);
+            setClipChildren(true);
+            setClipToPadding(true);
         }
 
         @Override
@@ -503,6 +522,49 @@ public final class AppDialog extends Dialog {
                 cap = Math.min(cap, MeasureSpec.getSize(heightMeasureSpec));
             }
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(Math.max(0, cap), MeasureSpec.AT_MOST));
+        }
+
+        /**
+         * 遥控器可聚焦滚动：上下键按视口高度翻页式滚动；滚到顶 / 到底后把按键交还系统焦点，
+         * 使焦点能自然移到「知道了」按钮或关闭按钮。
+         */
+        void enableDpadScroll() {
+            setFocusable(true);
+            setFocusableInTouchMode(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setDefaultFocusHighlightEnabled(false);
+            setOnKeyListener(new View.OnKeyListener() {
+                @Override
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                    int viewport = getHeight() - getPaddingTop() - getPaddingBottom();
+                    int step = Math.max(1, (int) (viewport * 0.72f));
+                    switch (keyCode) {
+                        case KeyEvent.KEYCODE_DPAD_DOWN:
+                        case KeyEvent.KEYCODE_PAGE_DOWN:
+                            if (canScrollVertically(1)) {
+                                smoothScrollBy(0, step);
+                                return true;
+                            }
+                            return false;
+                        case KeyEvent.KEYCODE_DPAD_UP:
+                        case KeyEvent.KEYCODE_PAGE_UP:
+                            if (canScrollVertically(-1)) {
+                                smoothScrollBy(0, -step);
+                                return true;
+                            }
+                            return false;
+                        case KeyEvent.KEYCODE_DPAD_CENTER:
+                        case KeyEvent.KEYCODE_ENTER:
+                            if (canScrollVertically(1)) {
+                                smoothScrollBy(0, step);
+                                return true;
+                            }
+                            return false;
+                        default:
+                            return false;
+                    }
+                }
+            });
         }
     }
 }

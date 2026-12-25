@@ -1,22 +1,26 @@
 package com.livetv.app;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.text.TextUtils;
+import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -30,6 +34,8 @@ import androidx.annotation.NonNull;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.Locale;
 
@@ -41,6 +47,7 @@ import java.util.Locale;
 @UnstableApi
 public class PlayerActivity extends Activity {
 
+    private static final String TAG = "LiveTV";
     private static final String STATE_CHANNEL_INDEX = "lv_channelIndex";
 
     public static final String EXTRA_CHANNEL_ID = "channel_id";
@@ -65,12 +72,35 @@ public class PlayerActivity extends Activity {
     private LinearLayout errorBox;
     private LinearLayout numberBox;
 
-    private TextView topIcon, topName, topStatus, topClock, toggleBtn, qualityBtn;
+    private TextView topIcon, topName, topStatus, topClock, toggleBtn, qualityBtn, speedBtn;
     private ProgressBar loadingSpinner;
     private TextView bottomNumber, bottomDesc;
     private TextView zapIcon, zapName, zapSub;
     private TextView loadingText, errorTitle, errorDetail, errorHint;
     private TextView numberText;
+
+    /** 直播倍速（单次播放内有效，默认 1.0x；直播不提供按住 3x 加速）。 */
+    private float liveSpeed = 1.0f;
+
+    // ---- 电视遥控器：长按 ← / → 快退 / 快进（与影视点播一致）
+    private boolean seekPending = false;
+    private int pendingDir = 0;
+    private boolean scrubbing = false;
+    private int scrubDir = 0;
+    private long scrubTargetMs = 0;
+    private long scrubStartWall = 0;
+    private long scrubDurationMs = 0;
+
+    // ---- 电视遥控器 MENU / ↑：频道选择面板
+    private FrameLayout channelPanel;
+    private LinearLayout panelCard;
+    private TextView panelCount;
+    private RecyclerView panelGrid;
+    private GridLayoutManager panelLm;
+    private ChannelPanelAdapter panelAdapter;
+    private boolean panelVisible = false;
+    private int panelSpan = 7;
+    private int panelBaseL, panelBaseR, panelBaseB;
 
     private boolean infoVisible = true;
     private boolean pausedByUser = false;
@@ -84,6 +114,7 @@ public class PlayerActivity extends Activity {
     private boolean compact = false;
     private GestureDetector gestures;
     private PhoneGestureHelper phoneGestures;
+    private PlayerPalette pal;
 
     // ---- notch / punch-hole / gesture-bar safe area (video stays full-bleed behind system UI)
     private View rootView;
@@ -95,6 +126,8 @@ public class PlayerActivity extends Activity {
     private final Runnable hideRunnable = new Runnable() {
         @Override
         public void run() {
+            // 下边栏聚焦 / 频道面板 / 长按快退快进期间控制条常驻
+            if (isBarFocused() || panelVisible || scrubbing) return;
             hideInfo();
         }
     };
@@ -114,10 +147,41 @@ public class PlayerActivity extends Activity {
         }
     };
 
+    private final Runnable scrubStartRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (seekPending) beginScrub(pendingDir);
+        }
+    };
+
+    private final Runnable scrubTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!scrubbing) return;
+            long dur = scrubDurationMs;
+            if (dur <= 0) {
+                finishScrub(false);
+                return;
+            }
+            long held = Math.max(0L, SystemClock.uptimeMillis() - scrubStartWall);
+            // 每 80ms 一步：刚按住约 20 倍速，按住越久步进越大（每步上限 24 秒），与影视点播一致
+            long step = Math.min(24000L, 1600L + held * 2L);
+            scrubTargetMs = Math.max(0L, Math.min(dur, scrubTargetMs + scrubDir * step));
+            renderScrubUi(dur);
+            handler.postDelayed(this, 80L);
+        }
+    };
+
     private final PlayerController.Listener controllerListener = new PlayerController.Listener() {
         @Override
         public void onPlayerState(PlayerController.State st, Channel ch, int lineIndex, int lineTotal, String why) {
             if (ch == null || channel == null || !ch.id.equals(channel.id)) return;
+            // 长按快退 / 快进期间不让缓冲 / 就绪回调覆盖进度提示；出错则终止快进快退
+            if (scrubbing) {
+                if (st != PlayerController.State.ERROR) return;
+                abortScrub();
+                loadingBox.setVisibility(View.GONE);
+            }
             // 已暂停时不让缓冲/就绪回调覆盖暂停提示与按钮状态；出错仍要切到错误提示
             if (pausedByUser && st != PlayerController.State.ERROR) return;
             state = st;
@@ -136,13 +200,14 @@ public class PlayerActivity extends Activity {
                 topStatus.setText("正在直播 · 线路 " + cur + "/" + Math.max(lineTotal, 1) + " · " + ch.desc);
                 zapSub.setText("频道 " + num3(index + 1) + " · 线路 " + cur + "/" + Math.max(lineTotal, 1) + " · 高清直播");
             } else if (st == PlayerController.State.ERROR) {
+                if (phoneGestures != null) phoneGestures.cancelTurbo();
                 pausedByUser = false;
                 updateToggleLabel();
                 loadingBox.setVisibility(View.GONE);
                 errorBox.setVisibility(View.VISIBLE);
                 errorTitle.setText("线路暂时不可用");
                 errorDetail.setText(why == null || why.isEmpty() ? "所有备用线路均无法连接" : why);
-                errorHint.setText(compact ? "点按屏幕重试 · 左右滑动切换频道 · 返回键退出" : "按 OK 重试 · 按 ← → 切换其他频道 · 返回键退出");
+                errorHint.setText(compact ? "点按屏幕重试 · 返回键退出" : "按 OK 重试 · 按 ← → 切换其他频道 · 返回键退出");
                 topStatus.setText("线路不可用");
                 zapSub.setText("频道 " + num3(index + 1) + " · 信号中断");
             }
@@ -152,6 +217,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppTheme.apply(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT >= 19) {
             getWindow().getDecorView().setSystemUiVisibility(
@@ -183,6 +249,7 @@ public class PlayerActivity extends Activity {
         }
         channel = repo.get(index);
         compact = Ui.isCompact(this);
+        pal = PlayerPalette.resolve(this);
         if (compact) {
             // 手机端直播全屏：进入即直接横屏全屏（传感器横屏，支持左右横持）；退出全屏即随 Activity 结束恢复
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -199,6 +266,11 @@ public class PlayerActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (pal != null && PlayerPalette.resolve(this) != pal) {
+            // 跟随系统切换深 / 浅色：重建播放器界面以整体换肤（偏好设置不受影响）
+            recreate();
+            return;
+        }
         applyCompactLayout();
         if (rootView != null) {
             rootView.requestApplyInsets();
@@ -214,6 +286,10 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (pal != null && PlayerPalette.resolve(this) != pal) {
+            recreate();
+            return;
+        }
         handler.removeCallbacks(clockRunnable);
         handler.post(clockRunnable);
         handler.removeCallbacks(speedRunnable);
@@ -221,6 +297,8 @@ public class PlayerActivity extends Activity {
         if (channel == null) return;
         if (controller == null) {
             controller = new PlayerController(this, playerView, controllerListener);
+            playerView.setShutterBackgroundColor(pal.backdrop);
+            controller.setPlaybackSpeed(liveSpeed);
         }
         resetQuality();
         state = PlayerController.State.IDLE;
@@ -236,9 +314,16 @@ public class PlayerActivity extends Activity {
 
     @Override
     protected void onPause() {
+        abortScrub();
+        if (panelVisible) {
+            panelVisible = false;
+            if (channelPanel != null) channelPanel.setVisibility(View.GONE);
+        }
         handler.removeCallbacks(clockRunnable);
         handler.removeCallbacks(hideRunnable);
         handler.removeCallbacks(numberTimeout);
+        handler.removeCallbacks(scrubStartRunnable);
+        handler.removeCallbacks(scrubTick);
         handler.removeCallbacks(speedRunnable);
         numberActive = false;
         numberBox.setVisibility(View.GONE);
@@ -255,7 +340,7 @@ public class PlayerActivity extends Activity {
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
         rootView = root;
-        root.setBackgroundColor(0xFF000000);
+        root.setBackgroundColor(pal.backdrop);
         // 刘海 / 挖孔 / 手势条：画面与渐变背景铺满整屏，控制条与浮层按安全区缩进，避免被遮挡
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
@@ -287,9 +372,10 @@ public class PlayerActivity extends Activity {
         playerView = new PlayerView(this);
         playerView.setFocusable(false);
         playerView.setClickable(false);
+        playerView.setShutterBackgroundColor(pal.backdrop);
         root.addView(playerView, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // touch: tap toggles info / retries, swipe left-right zaps channels
+        // touch: tap toggles info / retries, double tap play / pause（直播不响应左右滑动换台 / 长按加速）
         gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDown(MotionEvent e) {
@@ -307,20 +393,8 @@ public class PlayerActivity extends Activity {
                 togglePlayPause();
                 return true;
             }
-
-            @Override
-            public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
-                if (e1 == null || e2 == null) return false;
-                float dx = e2.getX() - e1.getX();
-                float dy = e2.getY() - e1.getY();
-                if (Math.abs(dx) > Ui.dp(PlayerActivity.this, 60) && Math.abs(dx) > Math.abs(dy) * 1.4f) {
-                    stepChannel(dx < 0 ? 1 : -1);
-                    return true;
-                }
-                return false;
-            }
         });
-        // 手机横屏全屏手势：左半屏上下=亮度、右半屏上下=音量；直播没有进度条，水平滑动仍交给原逻辑换台
+        // 手机横屏全屏手势：左半屏上下=亮度、右半屏上下=音量；直播不拦截水平滑动，也不做按住加速
         phoneGestures = new PhoneGestureHelper(this, root, false, new PhoneGestureHelper.Callbacks() {
             @Override
             public boolean gesturesEnabled() {
@@ -345,6 +419,21 @@ public class PlayerActivity extends Activity {
             @Override
             public void onSeekCommit(long targetMs, int deltaMs) {
             }
+
+            @Override
+            public boolean canTurbo() {
+                // 直播播放器不提供按住 3x 加速
+                return false;
+            }
+
+            @Override
+            public boolean enterTurbo() {
+                return false;
+            }
+
+            @Override
+            public void exitTurbo() {
+            }
         });
         root.setOnTouchListener(new View.OnTouchListener() {
             @Override
@@ -363,14 +452,14 @@ public class PlayerActivity extends Activity {
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBaseL = side; topBaseT = vpad; topBaseR = side; topBaseB = Ui.dp(this, compact ? 10 : 18);
         topBar.setPadding(topBaseL, topBaseT, topBaseR, topBaseB);
-        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xD9000000, 0x00000000}));
+        topBar.setBackground(pal.topBarBg());
         FrameLayout.LayoutParams tblp = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP);
         root.addView(topBar, tblp);
 
         topIcon = new TextView(this);
         topIcon.setGravity(Gravity.CENTER);
-        topIcon.setBackground(Ui.round(0xFF1E293B, 13, this));
-        topIcon.setTextColor(0xFF9BB9DF);
+        topIcon.setBackground(Ui.round(pal.popupIconBg, 13, this));
+        topIcon.setTextColor(pal.popupIconText);
         topIcon.setTypeface(Ui.font(this, 700));
         topIcon.setTextSize(18f);
         topIcon.setIncludeFontPadding(false);
@@ -383,14 +472,14 @@ public class PlayerActivity extends Activity {
         tclp.leftMargin = Ui.dp(this, 14);
         topBar.addView(topCol, tclp);
 
-        topName = Ui.tv(this, "", 18f, 0xFFFFFFFF, 600);
+        topName = Ui.tv(this, "", 18f, pal.text, 600);
         topCol.addView(topName);
-        topStatus = Ui.tv(this, "", 12.5f, 0xFFD6E0EB, 400);
+        topStatus = Ui.tv(this, "", 12.5f, pal.soft, 400);
         LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         tslp.topMargin = Ui.dp(this, 4);
         topCol.addView(topStatus, tslp);
 
-        topClock = Ui.tv(this, "00:00", 15f, 0xFFEEF3F9, 500);
+        topClock = Ui.tv(this, "00:00", 15f, pal.text, 500);
         topBar.addView(topClock);
 
         // ---- bottom bar
@@ -399,7 +488,7 @@ public class PlayerActivity extends Activity {
         bottomBaseL = side; bottomBaseR = side;
         bottomBaseT = Ui.dp(this, compact ? 12 : 20); bottomBaseB = Ui.dp(this, compact ? 12 : 20);
         bottomBar.setPadding(bottomBaseL, bottomBaseT, bottomBaseR, bottomBaseB);
-        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x00000000, 0xE6000000}));
+        bottomBar.setBackground(pal.bottomBarBg());
         FrameLayout.LayoutParams bblp = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         root.addView(bottomBar, bblp);
 
@@ -417,31 +506,51 @@ public class PlayerActivity extends Activity {
         });
 
         bottomNumber = new TextView(this);
-        bottomNumber.setTextColor(0xFF8BB0E5);
+        bottomNumber.setTextColor(pal.popupIconText);
         bottomNumber.setTypeface(Ui.font(this, 600));
         bottomNumber.setTextSize(13.5f);
         bottomNumber.setIncludeFontPadding(false);
         bottomNumber.setSingleLine(true);
         bottomNumber.setGravity(Gravity.CENTER);
-        bottomNumber.setBackground(Ui.round(0xFF1E2A3A, 16, this));
+        bottomNumber.setBackground(Ui.round(pal.pillBg, 16, this));
         bottomNumber.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         bottomRow.addView(bottomNumber, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
-        bottomDesc = Ui.tv(this, "", 14f, 0xFFEEF3F9, 500);
+        bottomDesc = Ui.tv(this, "", 14f, pal.text, 500);
         LinearLayout.LayoutParams bdlp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
         bdlp.leftMargin = Ui.dp(this, 12);
         bottomRow.addView(bottomDesc, bdlp);
 
-        // 清晰度：显示当前档位，点击 / 按 ↓（信息栏展开时）/ 菜单键打开选择框
+        // 倍速：显示当前档位；电视端 ↓ 把焦点移到底栏后按 OK 选择，手机端点按切换
+        speedBtn = new TextView(this);
+        speedBtn.setText("倍速 " + speedLabel(liveSpeed));
+        speedBtn.setTextColor(pal.pillText);
+        speedBtn.setTypeface(Ui.font(this, 600));
+        speedBtn.setTextSize(13.5f);
+        speedBtn.setIncludeFontPadding(false);
+        speedBtn.setSingleLine(true);
+        speedBtn.setGravity(Gravity.CENTER);
+        speedBtn.setBackground(pal.pillBg(this));
+        speedBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        speedBtn.setFocusable(false);
+        speedBtn.setClickable(true);
+        speedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showSpeedDialog(); }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        slp.leftMargin = Ui.dp(this, 10);
+        bottomRow.addView(speedBtn, slp);
+
+        // 清晰度：显示当前档位，电视端 ↓ 把焦点移到底栏后按 OK 选择；出错时可点按重试
         qualityBtn = new TextView(this);
         qualityBtn.setText("清晰度");
-        qualityBtn.setTextColor(0xFF8BB0E5);
+        qualityBtn.setTextColor(pal.pillText);
         qualityBtn.setTypeface(Ui.font(this, 600));
         qualityBtn.setTextSize(13.5f);
         qualityBtn.setIncludeFontPadding(false);
         qualityBtn.setSingleLine(true);
         qualityBtn.setGravity(Gravity.CENTER);
-        qualityBtn.setBackground(Ui.round(0xFF1E2A3A, 16, this));
+        qualityBtn.setBackground(pal.pillBg(this));
         qualityBtn.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         qualityBtn.setFocusable(false);
         qualityBtn.setClickable(true);
@@ -461,13 +570,13 @@ public class PlayerActivity extends Activity {
             bottomBar.addView(touchRow, trlp);
             this.touchRow = touchRow;
 
-            TextView prev = Ui.touchButton(this, "‹ 上一台");
+            TextView prev = pal.touchButton(this, "‹ 上一台");
             prev.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { stepChannel(-1); showInfo(true); }
             });
             touchRow.addView(prev, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
-            toggleBtn = Ui.touchButton(this, "暂停");
+            toggleBtn = pal.touchButton(this, "暂停");
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
             tlp.leftMargin = Ui.dp(this, 8);
             toggleBtn.setOnClickListener(new View.OnClickListener() {
@@ -475,7 +584,7 @@ public class PlayerActivity extends Activity {
             });
             touchRow.addView(toggleBtn, tlp);
 
-            TextView next = Ui.touchButton(this, "下一台 ›");
+            TextView next = pal.touchButton(this, "下一台 ›");
             LinearLayout.LayoutParams nlp2 = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
             nlp2.leftMargin = Ui.dp(this, 8);
             next.setOnClickListener(new View.OnClickListener() {
@@ -485,11 +594,11 @@ public class PlayerActivity extends Activity {
 
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             hlp.topMargin = Ui.dp(this, 8);
-            TextView hints = Ui.tv(this, "点按屏幕显示 / 隐藏信息 · 左右滑动换台 · 失败时点按屏幕重试", 12f, 0xFF9FB2C8, 400);
+            TextView hints = Ui.tv(this, "点按屏幕显示 / 隐藏信息 · 底部按钮换台 / 暂停 · 失败时点按屏幕重试", 12f, pal.muted, 400);
             bottomHints = hints;
             bottomBar.addView(hints, hlp);
         } else {
-            TextView hints = Ui.tv(this, "← → 换台   ·   OK 播放 / 暂停   ·   ↑↓ / 菜单键 清晰度   ·   数字键 直达频道   ·   返回 退出全屏", 12.5f, 0xFF9FB2C8, 400);
+            TextView hints = Ui.tv(this, "← → 换台 · 长按 ← → 快退 / 快进 · OK 播放 / 暂停 · ↓ 倍速 / 清晰度 · 菜单键 选台 · 数字键 直达 · 返回 退出", 12.5f, pal.muted, 400);
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             hlp.topMargin = Ui.dp(this, 12);
             bottomBar.addView(hints, hlp);
@@ -499,7 +608,7 @@ public class PlayerActivity extends Activity {
         zapOverlay = new LinearLayout(this);
         zapOverlay.setOrientation(LinearLayout.HORIZONTAL);
         zapOverlay.setGravity(Gravity.CENTER_VERTICAL);
-        zapOverlay.setBackground(Ui.roundStroke(0xE612151C, 24, 0x332F4B6E, 1.2f, this));
+        zapOverlay.setBackground(Ui.roundStroke(pal.popupBg, 24, pal.popupStroke, 1.2f, this));
         zapOverlay.setPadding(Ui.dp(this, 22), Ui.dp(this, 18), Ui.dp(this, 34), Ui.dp(this, 18));
         FrameLayout.LayoutParams zlp = new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
         zapBaseLeft = Ui.dp(this, compact ? 14 : 46);
@@ -511,8 +620,8 @@ public class PlayerActivity extends Activity {
 
         zapIcon = new TextView(this);
         zapIcon.setGravity(Gravity.CENTER);
-        zapIcon.setBackground(Ui.round(0xFF1E293B, 16, this));
-        zapIcon.setTextColor(0xFF9BB9DF);
+        zapIcon.setBackground(Ui.round(pal.popupIconBg, 16, this));
+        zapIcon.setTextColor(pal.popupIconText);
         zapIcon.setTypeface(Ui.font(this, 700));
         zapIcon.setTextSize(24f);
         zapIcon.setIncludeFontPadding(false);
@@ -525,9 +634,9 @@ public class PlayerActivity extends Activity {
         zclp.leftMargin = Ui.dp(this, 16);
         zapOverlay.addView(zapCol, zclp);
 
-        zapName = Ui.tv(this, "", 26f, 0xFFFFFFFF, 700);
+        zapName = Ui.tv(this, "", 26f, pal.text, 700);
         zapCol.addView(zapName);
-        zapSub = Ui.tv(this, "", 13.5f, 0xFF8BB0E5, 500);
+        zapSub = Ui.tv(this, "", 13.5f, pal.popupSub, 500);
         LinearLayout.LayoutParams zslp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         zslp.topMargin = Ui.dp(this, 6);
         zapCol.addView(zapSub, zslp);
@@ -536,15 +645,15 @@ public class PlayerActivity extends Activity {
         loadingBox = new LinearLayout(this);
         loadingBox.setOrientation(LinearLayout.VERTICAL);
         loadingBox.setGravity(Gravity.CENTER);
-        loadingBox.setBackgroundColor(0x66000000);
+        loadingBox.setBackgroundColor(pal.loadingOverlay);
         loadingBox.setClickable(false);
         // 放在控制条下层，暂停遮罩不会挡住「继续播放」按钮
         root.addView(loadingBox, 1, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         loadingSpinner = new ProgressBar(this);
         loadingSpinner.setIndeterminate(true);
-        loadingSpinner.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
+        loadingSpinner.setIndeterminateTintList(ColorStateList.valueOf(pal.accent));
         loadingBox.addView(loadingSpinner, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
-        loadingText = Ui.tv(this, "正在连接直播线路…", 14.5f, 0xFFEEF3F9, 500);
+        loadingText = Ui.tv(this, "正在连接直播线路…", 14.5f, pal.overlayTitle, 500);
         loadingText.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ltlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         ltlp.topMargin = Ui.dp(this, 14);
@@ -555,15 +664,15 @@ public class PlayerActivity extends Activity {
         errorBox.setOrientation(LinearLayout.VERTICAL);
         errorBox.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
         errorBox.setPadding(Ui.dp(this, compact ? 20 : 60), Ui.dp(this, 40), Ui.dp(this, compact ? 20 : 60), Ui.dp(this, 40));
-        errorBox.setBackgroundColor(0x99000000);
+        errorBox.setBackgroundColor(pal.errorOverlay);
         errorBox.setVisibility(View.GONE);
         root.addView(errorBox, 2, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        errorTitle = Ui.tv(this, "线路暂时不可用", 24f, 0xFFFFFFFF, 700);
+        errorTitle = Ui.tv(this, "线路暂时不可用", 24f, pal.overlayTitle, 700);
         errorTitle.setGravity(Gravity.CENTER);
         errorBox.addView(errorTitle);
 
-        errorDetail = Ui.multiTv(this, "", 14f, 0xFFB7C6D8, 400);
+        errorDetail = Ui.multiTv(this, "", 14f, pal.overlayDetail, 400);
         errorDetail.setGravity(Gravity.CENTER);
         errorDetail.setMaxWidth(Ui.dp(this, compact ? 300 : 760));
         errorDetail.setLineSpacing(Ui.dp(this, 4), 1f);
@@ -571,7 +680,7 @@ public class PlayerActivity extends Activity {
         edlp.topMargin = Ui.dp(this, 12);
         errorBox.addView(errorDetail, edlp);
 
-        errorHint = Ui.tv(this, "按 OK 重试 · 按 ← → 切换其他频道 · 返回键退出", 13.5f, 0xFF8BB0E5, 500);
+        errorHint = Ui.tv(this, "按 OK 重试 · ← → 切换其他频道 · 菜单键 选台 · 返回键退出", 13.5f, pal.overlayHint, 500);
         errorHint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ehlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         ehlp.topMargin = Ui.dp(this, 18);
@@ -581,7 +690,7 @@ public class PlayerActivity extends Activity {
         numberBox = new LinearLayout(this);
         numberBox.setOrientation(LinearLayout.HORIZONTAL);
         numberBox.setGravity(Gravity.CENTER_VERTICAL);
-        numberBox.setBackground(Ui.roundStroke(0xF212151C, 18, Ui.ACCENT, 1.6f, this));
+        numberBox.setBackground(Ui.roundStroke(pal.popupBg, 18, pal.accent, 1.6f, this));
         numberBox.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), Ui.dp(this, 12));
         numberBox.setVisibility(View.GONE);
         FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
@@ -592,7 +701,7 @@ public class PlayerActivity extends Activity {
         root.addView(numberBox, nlp);
 
         numberText = new TextView(this);
-        numberText.setTextColor(0xFFFFFFFF);
+        numberText.setTextColor(pal.text);
         numberText.setTypeface(Ui.font(this, 600));
         numberText.setTextSize(19f);
         numberText.setIncludeFontPadding(false);
@@ -603,6 +712,14 @@ public class PlayerActivity extends Activity {
         applyCompactLayout();
         // keep overlays from stealing focus
         makeNonFocusable(root);
+        if (!compact) {
+            // 电视端：底栏「倍速 / 清晰度」可聚焦选择；MENU / ↑ 打开频道选择面板
+            pal.styleTvBarButton(speedBtn);
+            pal.styleTvBarButton(qualityBtn);
+            allowFocusPath(speedBtn);
+            allowFocusPath(qualityBtn);
+            buildChannelPanel(root);
+        }
         return root;
     }
 
@@ -693,6 +810,13 @@ public class PlayerActivity extends Activity {
             lp.rightMargin = numberBaseRight + safeR;
             numberBox.setLayoutParams(lp);
         }
+        if (panelCard != null && panelCard.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panelCard.getLayoutParams();
+            lp.leftMargin = panelBaseL + safeL;
+            lp.rightMargin = panelBaseR + safeR;
+            lp.bottomMargin = panelBaseB + safeB;
+            panelCard.setLayoutParams(lp);
+        }
     }
 
     private void makeNonFocusable(View v) {
@@ -760,6 +884,7 @@ public class PlayerActivity extends Activity {
 
     private void switchTo(int newIndex) {
         if (newIndex < 0 || newIndex >= repo.size()) return;
+        if (phoneGestures != null) phoneGestures.cancelTurbo();
         clearNumber();
         index = newIndex;
         channel = repo.get(index);
@@ -878,6 +1003,7 @@ public class PlayerActivity extends Activity {
 
     private void togglePlayPause() {
         if (controller == null) return;
+        if (phoneGestures != null) phoneGestures.cancelTurbo();
         if (pausedByUser) {
             // 继续播放
             pausedByUser = false;
@@ -965,42 +1091,377 @@ public class PlayerActivity extends Activity {
         });
     }
 
+    // ------------------------------------------------------------------ 电视遥控器：倍速 / 清晰度底栏 & 频道选择面板
+
+    /** 当前焦点是否在底栏「倍速 / 清晰度」按钮上（仅电视端）。 */
+    private boolean isBarFocused() {
+        return !compact && ((speedBtn != null && speedBtn.hasFocus()) || (qualityBtn != null && qualityBtn.hasFocus()));
+    }
+
+    /**
+     * makeNonFocusable(root) 会把整棵视图树设为 FOCUS_BLOCK_DESCENDANTS；对需要被遥控器聚焦的
+     * 控件（底栏按钮 / 频道面板网格）沿祖先链恢复 AFTER_DESCENDANTS，让焦点能落到这些控件上。
+     */
+    private void allowFocusPath(View target) {
+        if (target == null) return;
+        android.view.ViewParent p = target.getParent();
+        while (p instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) p;
+            g.setFocusable(false);
+            g.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            p = g.getParent();
+        }
+    }
+
+    private void focusBarButton(TextView b) {
+        if (b != null) b.requestFocus();
+    }
+
+    /** 电视端 ↓：展开控制条并把焦点移到「倍速」按钮（再按 → 到清晰度）。 */
+    private void focusTvBar() {
+        if (speedBtn == null) return;
+        handler.removeCallbacks(hideRunnable);
+        showInfo(false);
+        handler.removeCallbacks(hideRunnable);
+        speedBtn.requestFocus();
+    }
+
+    private void clearTvFocus() {
+        View f = getCurrentFocus();
+        if (f != null) f.clearFocus();
+    }
+
+    /** 倍速短标签，如 "1.0x" / "0.75x" / "1.25x"。 */
+    private static String speedLabel(float v) {
+        float rounded = Math.round(v * 100f) / 100f;
+        String num;
+        if (Math.abs(rounded - Math.round(rounded)) < 0.001f) {
+            num = String.format(Locale.ROOT, "%.1f", rounded);
+        } else {
+            num = String.format(Locale.ROOT, "%.2f", rounded);
+            if (num.endsWith("0")) num = num.substring(0, num.length() - 1);
+        }
+        return num + "x";
+    }
+
+    private void updateSpeedLabel() {
+        if (speedBtn != null) speedBtn.setText("倍速 " + speedLabel(liveSpeed));
+    }
+
+    /** 直播底栏「倍速」：单次直播内生效（默认 1.0x）。 */
+    private void showSpeedDialog() {
+        int checked = 2;
+        for (int i = 0; i < PlaybackPrefs.SPEED_VALUES.length; i++) {
+            if (Math.abs(PlaybackPrefs.SPEED_VALUES[i] - liveSpeed) < 0.001f) {
+                checked = i;
+                break;
+            }
+        }
+        AppDialog.singleChoice(this, "直播倍速", PlaybackPrefs.SPEED_LABELS, checked, new AppDialog.OnChoice() {
+            @Override
+            public void onChoice(int which) {
+                if (which < 0 || which >= PlaybackPrefs.SPEED_VALUES.length) return;
+                applyLiveSpeed(PlaybackPrefs.SPEED_VALUES[which]);
+            }
+        });
+    }
+
+    private void applyLiveSpeed(float v) {
+        liveSpeed = v;
+        if (controller != null) controller.setPlaybackSpeed(v);
+        updateSpeedLabel();
+        Log.w(TAG, "live playback speed=" + v);
+        Ui.toast(getApplicationContext(), "直播倍速 " + speedLabel(v));
+        if (!isBarFocused()) showInfo(true);
+    }
+
+    // ------------------------------------------------------------------ 电视遥控器长按 ← / → 快退 / 快进
+
+    /** 只有播放器给出了有效时长（可回看 / 时移）才允许长按快退快进；纯直播流时长未知时长按不做事，松开也不换台。 */
+    private boolean canScrub() {
+        if (controller == null) return false;
+        androidx.media3.common.Player p = controller.getPlayer();
+        if (p == null || state == PlayerController.State.ERROR) return false;
+        try {
+            return p.getDuration() > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void beginScrub(int dir) {
+        handler.removeCallbacks(scrubStartRunnable);
+        seekPending = false;
+        pendingDir = 0;
+        if (dir == 0 || !canScrub()) return;
+        androidx.media3.common.Player p = controller.getPlayer();
+        long pos = 0, dur = 0;
+        try {
+            pos = p.getCurrentPosition();
+            dur = p.getDuration();
+        } catch (Throwable ignored) {}
+        if (dur <= 0) return;
+        scrubbing = true;
+        scrubDir = dir;
+        scrubTargetMs = Math.max(0L, Math.min(dur, pos));
+        scrubDurationMs = dur;
+        scrubStartWall = SystemClock.uptimeMillis();
+        try {
+            p.setPlayWhenReady(false); // 按住期间画面停在目标位置，松开后再继续播放
+        } catch (Throwable ignored) {}
+        handler.removeCallbacks(hideRunnable);
+        loadingBox.setVisibility(View.VISIBLE);
+        loadingSpinner.setVisibility(View.GONE);
+        renderScrubUi(dur);
+        handler.removeCallbacks(scrubTick);
+        handler.postDelayed(scrubTick, 60L);
+    }
+
+    private void renderScrubUi(long dur) {
+        if (loadingText == null) return;
+        loadingBox.setVisibility(View.VISIBLE);
+        loadingSpinner.setVisibility(View.GONE);
+        loadingText.setText((scrubDir < 0 ? "快退  " : "快进  ") + fmt(scrubTargetMs) + "\n松开播放");
+    }
+
+    /** 松开按键：跳到目标位置并继续播放；resume=false 仅取消状态（出错 / 退出 / 时长失效）。 */
+    private void finishScrub(boolean resume) {
+        if (!scrubbing) return;
+        long target = scrubTargetMs;
+        int dir = scrubDir;
+        scrubbing = false;
+        scrubDir = 0;
+        handler.removeCallbacks(scrubTick);
+        androidx.media3.common.Player p = controller == null ? null : controller.getPlayer();
+        if (p == null || !resume) {
+            loadingBox.setVisibility(View.GONE);
+            return;
+        }
+        pausedByUser = false;
+        try {
+            p.seekTo(target);
+            p.setPlayWhenReady(true);
+        } catch (Throwable ignored) {}
+        loadingBox.setVisibility(View.VISIBLE);
+        loadingSpinner.setVisibility(View.VISIBLE);
+        loadingBaseText = "正在继续播放…";
+        updateLoadingSpeed();
+        updateToggleLabel();
+        if (dir != 0) Ui.toast(getApplicationContext(), (dir < 0 ? "已快退到 " : "已快进到 ") + fmt(target));
+        showInfo(true);
+    }
+
+    private void abortScrub() {
+        handler.removeCallbacks(scrubStartRunnable);
+        handler.removeCallbacks(scrubTick);
+        seekPending = false;
+        pendingDir = 0;
+        scrubbing = false;
+        scrubDir = 0;
+    }
+
+    private static String fmt(long ms) {
+        if (ms < 0) return "--:--";
+        long total = ms / 1000L;
+        long h = total / 3600;
+        long m = (total % 3600) / 60;
+        long s = total % 60;
+        if (h > 0) return String.format(Locale.ROOT, "%d:%02d:%02d", h, m, s);
+        return String.format(Locale.ROOT, "%02d:%02d", m, s);
+    }
+
+    // ------------------------------------------------------------------ 频道选择面板（电视端 MENU / ↑）
+
+    private void buildChannelPanel(FrameLayout root) {
+        channelPanel = new FrameLayout(this);
+        channelPanel.setBackgroundColor(pal.panelScrim);
+        channelPanel.setClickable(true);
+        channelPanel.setVisibility(View.GONE);
+        channelPanel.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideChannelPanel(); }
+        });
+        root.addView(channelPanel, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        LinearLayout card = new LinearLayout(this);
+        panelCard = card;
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.roundStroke(pal.panelCard, 22, pal.panelStroke, 1.2f, this));
+        card.setPadding(Ui.dp(this, 24), Ui.dp(this, 18), Ui.dp(this, 24), Ui.dp(this, 16));
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.dp(this, 470), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        panelBaseL = Ui.dp(this, 36);
+        panelBaseR = Ui.dp(this, 36);
+        panelBaseB = Ui.dp(this, 22);
+        clp.leftMargin = panelBaseL;
+        clp.rightMargin = panelBaseR;
+        clp.bottomMargin = panelBaseB;
+        channelPanel.addView(card, clp);
+
+        LinearLayout pHead = new LinearLayout(this);
+        pHead.setOrientation(LinearLayout.HORIZONTAL);
+        pHead.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(pHead, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        TextView title = Ui.tv(this, "频道列表", 19f, pal.text, 700);
+        pHead.addView(title, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        panelCount = Ui.tv(this, "", 12.5f, pal.panelCountText, 500);
+        panelCount.setBackground(Ui.round(pal.panelCountBg, 16, this));
+        panelCount.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        pHead.addView(panelCount);
+
+        panelSpan = 7;
+        panelGrid = new RecyclerView(this);
+        panelLm = new GridLayoutManager(this, panelSpan);
+        panelGrid.setLayoutManager(panelLm);
+        panelGrid.setItemAnimator(null);
+        panelGrid.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        panelGrid.setClipToPadding(false);
+        panelGrid.setPadding(0, Ui.dp(this, 12), 0, 0);
+        panelAdapter = new ChannelPanelAdapter();
+        panelGrid.setAdapter(panelAdapter);
+        LinearLayout.LayoutParams pglp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
+        pglp.topMargin = Ui.dp(this, 2);
+        card.addView(panelGrid, pglp);
+        // 让面板网格内的频道按钮可以被遥控器聚焦
+        allowFocusPath(panelGrid);
+    }
+
+    private void showChannelPanel() {
+        if (channelPanel == null || repo.size() == 0 || panelVisible) return;
+        panelVisible = true;
+        showInfo(false);
+        handler.removeCallbacks(hideRunnable);
+        clearNumber();
+        panelCount.setText("共 " + repo.size() + " 个频道");
+        panelAdapter.notifyDataSetChanged();
+        channelPanel.setVisibility(View.VISIBLE);
+        panelGrid.scrollToPosition(index);
+        panelGrid.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!panelVisible) return;
+                RecyclerView.ViewHolder vh = panelGrid.findViewHolderForAdapterPosition(index);
+                if (vh != null) {
+                    vh.itemView.requestFocus();
+                } else {
+                    panelGrid.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!panelVisible) return;
+                            RecyclerView.ViewHolder vh2 = panelGrid.findViewHolderForAdapterPosition(index);
+                            if (vh2 != null) vh2.itemView.requestFocus();
+                            else panelGrid.requestFocus();
+                        }
+                    }, 80);
+                }
+            }
+        });
+    }
+
+    private void hideChannelPanel() {
+        if (!panelVisible) return;
+        panelVisible = false;
+        if (channelPanel != null) channelPanel.setVisibility(View.GONE);
+        clearTvFocus();
+        if (state == PlayerController.State.ERROR) {
+            handler.removeCallbacks(hideRunnable);
+        } else if (infoVisible) {
+            handler.removeCallbacks(hideRunnable);
+            handler.postDelayed(hideRunnable, 4200L);
+        }
+    }
+
+    private class ChannelPanelAdapter extends RecyclerView.Adapter<ChannelPanelHolder> {
+        @NonNull
+        @Override
+        public ChannelPanelHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            Context c = parent.getContext();
+            TextView chip = new TextView(c);
+            chip.setGravity(Gravity.CENTER);
+            chip.setTextSize(13f);
+            chip.setIncludeFontPadding(false);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setPadding(Ui.dp(c, 8), Ui.dp(c, 10), Ui.dp(c, 8), Ui.dp(c, 10));
+            chip.setBackground(pal.episodeChipBg(c));
+            chip.setTextColor(pal.episodeChipText());
+            chip.setFocusable(true);
+            chip.setClickable(true);
+            chip.setFocusableInTouchMode(false);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = Ui.dp(c, 8);
+            lp.bottomMargin = Ui.dp(c, 8);
+            chip.setLayoutParams(lp);
+            final ChannelPanelHolder h = new ChannelPanelHolder(chip);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    int p = h.getBindingAdapterPosition();
+                    if (p < 0 || p >= repo.size()) return;
+                    hideChannelPanel();
+                    if (p != index) {
+                        switchTo(p);
+                    } else {
+                        showInfo(true);
+                    }
+                }
+            });
+            chip.setOnKeyListener(new View.OnKeyListener() {
+                @Override
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                    int p = h.getBindingAdapterPosition();
+                    if (p < 0) return false;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP && p < panelSpan) return true;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && p + panelSpan >= repo.size()) return true;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && p % panelSpan == 0) return true;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                            && (p % panelSpan == panelSpan - 1 || p == repo.size() - 1)) return true;
+                    return false;
+                }
+            });
+            return h;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull ChannelPanelHolder h, int position) {
+            TextView chip = (TextView) h.itemView;
+            Channel ch = repo.get(position);
+            chip.setText(num3(position + 1) + "  " + ch.name);
+            chip.setSelected(position == index);
+        }
+
+        @Override
+        public int getItemCount() {
+            return repo.size();
+        }
+    }
+
+    private static class ChannelPanelHolder extends RecyclerView.ViewHolder {
+        ChannelPanelHolder(View v) {
+            super(v);
+        }
+    }
+
     // ------------------------------------------------------------------ input
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        int code = event.getKeyCode();
+        // 频道选择面板打开时：列表 / 网格自己处理方向与 OK，BACK / MENU 关闭面板
+        if (panelVisible) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN
+                    && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU)) {
+                hideChannelPanel();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+        // 数字键直达频道 / 遥控器频道键 / 媒体播放暂停键：任何焦点状态下都生效
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            int code = event.getKeyCode();
             boolean repeat = event.getRepeatCount() > 0;
-            if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
-                if (!repeat) stepChannel(-1);
-                return true;
-            }
-            if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                if (!repeat) stepChannel(1);
-                return true;
-            }
-            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
-                    || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
-                // 电视遥控器 OK：播放 / 暂停（出错时重试；数字输入中确认频道）；手机保留点按切换信息栏
-                if (!repeat) {
-                    if (numberActive) commitNumber();
-                    else if (compact) onOkPressed();
-                    else togglePlayPause();
-                }
-                return true;
-            }
-            if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
-                if (!repeat) {
-                    if (!infoVisible) showInfo(true);
-                    else if (code == KeyEvent.KEYCODE_DPAD_DOWN) showQualityDialog();
-                }
-                return true;
-            }
-            if (code == KeyEvent.KEYCODE_MENU) {
-                if (!repeat) showQualityDialog();
-                return true;
-            }
             if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
                 if (!repeat) onDigit(code - KeyEvent.KEYCODE_0);
                 return true;
@@ -1030,11 +1491,130 @@ public class PlayerActivity extends Activity {
                 return true;
             }
         }
+        // 电视端底栏焦点：← → 在「倍速 / 清晰度」间移动，OK 交给按钮打开选择框，↑ / 返回回到画面
+        if (!compact && isBarFocused()) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    focusBarButton(speedBtn);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    focusBarButton(qualityBtn);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_BACK) {
+                    clearTvFocus();
+                    showInfo(true);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN) return true;
+                if (code == KeyEvent.KEYCODE_MENU) {
+                    showChannelPanel();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                        || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
+                    return super.dispatchKeyEvent(event);
+                }
+                // 其他按键：先取消底栏焦点，再按画面上的按键逻辑处理
+                clearTvFocus();
+            } else if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
+                return super.dispatchKeyEvent(event);
+            } else {
+                return true;
+            }
+        }
+        // 电视端 ← / →：短按（松开时）换台；长按快退 / 快进，松开后从目标位置继续播放
+        if (!compact && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            int dir = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) {
+                    if (!scrubbing) {
+                        pendingDir = dir;
+                        seekPending = true;
+                        handler.removeCallbacks(scrubStartRunnable);
+                        handler.postDelayed(scrubStartRunnable, 380L);
+                    }
+                } else if (seekPending && !scrubbing && pendingDir == dir) {
+                    // 部分遥控器长按连续发重复事件：提前进入快退 / 快进
+                    beginScrub(dir);
+                }
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                if (scrubbing && scrubDir == dir) {
+                    finishScrub(true);
+                } else if (seekPending && pendingDir == dir) {
+                    seekPending = false;
+                    pendingDir = 0;
+                    handler.removeCallbacks(scrubStartRunnable);
+                    stepChannel(dir);
+                }
+                return true;
+            }
+            return true;
+        }
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            boolean repeat = event.getRepeatCount() > 0;
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (!repeat) stepChannel(-1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (!repeat) stepChannel(1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                    || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
+                // 电视遥控器 OK：播放 / 暂停（出错时重试；数字输入中确认频道）；手机保留点按切换信息栏
+                if (!repeat) {
+                    if (numberActive) commitNumber();
+                    else if (compact) onOkPressed();
+                    else togglePlayPause();
+                }
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (!repeat) {
+                    if (!compact) {
+                        // 电视端：↓ 移到底栏选倍速 / 清晰度；↑ 打开频道选择面板
+                        if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                            focusTvBar();
+                        } else {
+                            showChannelPanel();
+                        }
+                    } else if (!infoVisible) {
+                        showInfo(true);
+                    } else if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        showQualityDialog();
+                    }
+                }
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_MENU) {
+                if (!repeat) {
+                    // 电视端菜单键弹出频道选择面板（选择集数逻辑与影视点播一致）
+                    if (!compact) showChannelPanel();
+                    else showQualityDialog();
+                }
+                return true;
+            }
+        }
         return super.dispatchKeyEvent(event);
     }
 
     @Override
     public void onBackPressed() {
+        if (panelVisible) {
+            hideChannelPanel();
+            return;
+        }
+        if (isBarFocused()) {
+            clearTvFocus();
+            showInfo(true);
+            return;
+        }
         Intent data = new Intent();
         if (channel != null) {
             data.putExtra(EXTRA_CHANNEL_ID, channel.id);

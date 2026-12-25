@@ -25,26 +25,72 @@ import java.util.Map;
 public final class Ui {
     private Ui() {}
 
-    public static final int BG = 0xFF0F0F14;
-    public static final int BG_DEEP = 0xFF0B0B0E;
-    public static final int CARD = 0xFF181B22;
-    public static final int CARD_HOVER = 0xFF202530;
-    public static final int PANEL = 0xFF12151C;
-    public static final int NAV_BG = 0xFF0B0D12;
-    public static final int ACTIVE = 0xFF1E2A3A;
-    public static final int ACTIVE_STROKE = 0xFF2F4B6E;
-    public static final int ACCENT = 0xFF3B82F6;
-    public static final int TEXT_PRIMARY = 0xFFEEF3F9;
-    public static final int TEXT_TITLE = 0xFFE3EAF2;
-    public static final int TEXT_SOFT = 0xFFD6E0EB;
-    public static final int TEXT_MUTED = 0xFF8B9EB5;
-    public static final int TEXT_DIM = 0xFF7F92AA;
-    public static final int TEXT_FAINT = 0xFF657B93;
-    public static final int ICON_BG = 0xFF1E293B;
-    public static final int ICON_TEXT = 0xFF9BB9DF;
-    public static final int ICON_TEXT_LIGHT = 0xFF8BB0E0;
-    public static final int PILL_BG = 0xFF1E2530;
+    // 全局主题色板：默认深色；AppTheme.apply() 会按当前主题重写为深色 / 浅色对应值。
+    public static int BG = 0xFF0F0F14;
+    public static int BG_DEEP = 0xFF0B0B0E;
+    public static int CARD = 0xFF181B22;
+    public static int CARD_HOVER = 0xFF202530;
+    public static int PANEL = 0xFF12151C;
+    public static int NAV_BG = 0xFF0B0D12;
+    public static int ACTIVE = 0xFF1E2A3A;
+    public static int ACTIVE_STROKE = 0xFF2F4B6E;
+    public static int ACCENT = 0xFF3B82F6;
+    public static int TEXT_PRIMARY = 0xFFEEF3F9;
+    public static int TEXT_TITLE = 0xFFE3EAF2;
+    public static int TEXT_SOFT = 0xFFD6E0EB;
+    public static int TEXT_MUTED = 0xFF8B9EB5;
+    public static int TEXT_DIM = 0xFF7F92AA;
+    public static int TEXT_FAINT = 0xFF657B93;
+    public static int ICON_BG = 0xFF1E293B;
+    public static int ICON_TEXT = 0xFF9BB9DF;
+    public static int ICON_TEXT_LIGHT = 0xFF8BB0E0;
+    public static int PILL_BG = 0xFF1E2530;
     public static final int WHITE = 0xFFFFFFFF;
+
+    /** 按主题重写 UI 色板（深色恢复原始值，浅色换成白底深字配色）。 */
+    static void applyTheme(boolean light) {
+        if (light) {
+            BG = 0xFFF1F5F9;
+            BG_DEEP = 0xFFE9EEF5;
+            CARD = 0xFFFFFFFF;
+            CARD_HOVER = 0xFFEAF2FF;
+            PANEL = 0xFFFFFFFF;
+            NAV_BG = 0xFFE9EEF5;
+            ACTIVE = 0xFFDCEAFF;
+            ACTIVE_STROKE = 0xFF8FC0FF;
+            ACCENT = 0xFF1677FF;
+            TEXT_PRIMARY = 0xFF0F172A;
+            TEXT_TITLE = 0xFF172033;
+            TEXT_SOFT = 0xFF1E293B;
+            TEXT_MUTED = 0xFF56657A;
+            TEXT_DIM = 0xFF5B6B80;
+            TEXT_FAINT = 0xFF64748B;
+            ICON_BG = 0xFFE2E8F0;
+            ICON_TEXT = 0xFF1D4ED8;
+            ICON_TEXT_LIGHT = 0xFF1D4ED8;
+            PILL_BG = 0xFFE2E8F0;
+        } else {
+            BG = 0xFF0F0F14;
+            BG_DEEP = 0xFF0B0B0E;
+            CARD = 0xFF181B22;
+            CARD_HOVER = 0xFF202530;
+            PANEL = 0xFF12151C;
+            NAV_BG = 0xFF0B0D12;
+            ACTIVE = 0xFF1E2A3A;
+            ACTIVE_STROKE = 0xFF2F4B6E;
+            ACCENT = 0xFF3B82F6;
+            TEXT_PRIMARY = 0xFFEEF3F9;
+            TEXT_TITLE = 0xFFE3EAF2;
+            TEXT_SOFT = 0xFFD6E0EB;
+            TEXT_MUTED = 0xFF8B9EB5;
+            TEXT_DIM = 0xFF7F92AA;
+            TEXT_FAINT = 0xFF657B93;
+            ICON_BG = 0xFF1E293B;
+            ICON_TEXT = 0xFF9BB9DF;
+            ICON_TEXT_LIGHT = 0xFF8BB0E0;
+            PILL_BG = 0xFF1E2530;
+        }
+    }
 
     private static final Map<Integer, Typeface> FONT_CACHE = new HashMap<>();
     private static Typeface interRegular;
@@ -57,31 +103,6 @@ public final class Ui {
     /** True while the current configuration is portrait (narrower than tall). */
     public static boolean isPortrait(Context c) {
         return c.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
-    }
-
-    /** Touch control button used by the phone player bars (not focusable, so D-pad skips it). */
-    public static TextView touchButton(Context c, String text) {
-        TextView b = new TextView(c);
-        b.setText(text);
-        b.setTextSize(14f);
-        b.setTypeface(font(c, 600));
-        b.setIncludeFontPadding(false);
-        b.setSingleLine(true);
-        b.setGravity(Gravity.CENTER);
-        b.setTextColor(0xFFFFFFFF);
-        b.setBackground(touchBtnBg(c));
-        b.setPadding(dp(c, 12), dp(c, 11), dp(c, 12), dp(c, 11));
-        b.setFocusable(false);
-        b.setClickable(true);
-        return b;
-    }
-
-    public static StateListDrawable touchBtnBg(Context c) {
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_pressed}, roundStroke(0x553EA6FF, 22, 0xCC3EA6FF, 1.4f, c));
-        s.addState(new int[]{android.R.attr.state_enabled}, roundStroke(0x331E293B, 22, 0x40FFFFFF, 1f, c));
-        s.addState(new int[]{}, roundStroke(0x331E293B, 22, 0x40FFFFFF, 1f, c));
-        return s;
     }
 
     public static int dp(Context c, float v) {
@@ -150,7 +171,7 @@ public final class Ui {
         s.addState(new int[]{android.R.attr.state_focused}, roundStroke(CARD_HOVER, 24, ACCENT, 1.6f, c));
         s.addState(new int[]{android.R.attr.state_pressed}, roundStroke(CARD_HOVER, 24, ACCENT, 1.6f, c));
         s.addState(new int[]{android.R.attr.state_selected}, roundStroke(ACTIVE, 24, ACTIVE_STROKE, 1.2f, c));
-        s.addState(new int[]{}, roundStroke(CARD, 24, 0x14FFFFFF, 1f, c));
+        s.addState(new int[]{}, roundStroke(CARD, 24, AppTheme.c(0x14FFFFFF), 1f, c));
         return s;
     }
 
@@ -169,7 +190,7 @@ public final class Ui {
         s.addState(new int[]{android.R.attr.state_focused}, roundStroke(CARD_HOVER, 16, ACCENT, 1.6f, c));
         s.addState(new int[]{android.R.attr.state_pressed}, roundStroke(CARD_HOVER, 16, ACCENT, 1.6f, c));
         s.addState(new int[]{android.R.attr.state_selected}, roundStroke(ACTIVE, 16, ACTIVE_STROKE, 1.2f, c));
-        s.addState(new int[]{}, roundStroke(CARD, 16, 0x0DFFFFFF, 1f, c));
+        s.addState(new int[]{}, roundStroke(CARD, 16, AppTheme.c(0x0DFFFFFF), 1f, c));
         return s;
     }
 
@@ -208,11 +229,13 @@ public final class Ui {
         s.addState(new int[]{android.R.attr.state_focused}, roundStroke(ACTIVE, 30, ACCENT, 1.6f, c));
         s.addState(new int[]{android.R.attr.state_pressed}, roundStroke(ACTIVE, 30, ACCENT, 1.6f, c));
         s.addState(new int[]{android.R.attr.state_selected}, roundStroke(ACTIVE, 30, ACTIVE_STROKE, 1.2f, c));
-        s.addState(new int[]{}, roundStroke(PILL_BG, 30, 0x14FFFFFF, 1f, c));
+        s.addState(new int[]{}, roundStroke(PILL_BG, 30, AppTheme.c(0x14FFFFFF), 1f, c));
         return s;
     }
 
     public static ColorStateList interactiveTextColor(int normal, int focused) {
+        // 深色主题选中态用深蓝底 + 白字；浅色主题选中态是浅蓝底，文字保持普通深色，只有聚焦 / 按下（蓝底）才用白字。
+        int selected = AppTheme.light() ? normal : focused;
         return new ColorStateList(
                 new int[][]{
                         new int[]{android.R.attr.state_focused},
@@ -220,7 +243,7 @@ public final class Ui {
                         new int[]{android.R.attr.state_selected},
                         new int[]{}
                 },
-                new int[]{focused, focused, focused, normal});
+                new int[]{focused, focused, selected, normal});
     }
 
     public static TextView tv(Context c, CharSequence text, float sizeSp, int color, int weight) {

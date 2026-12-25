@@ -26,13 +26,14 @@ public class IconView extends View {
     public static final int CHIP = 14;
     public static final int FALLBACK = 15;
     public static final int LIST = 16;
+    public static final int THEME = 17;
 
     private final int icon;
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final RectF rect = new RectF();
-    private int color = 0xFF9BB9DF;
+    private int color = AppTheme.c(0xFF9BB9DF);
 
     public IconView(Context c, int icon) {
         super(c);
@@ -217,6 +218,24 @@ public class IconView extends View {
                 canvas.drawLine(9.4f, 7.2f, 20f, 7.2f, stroke);
                 canvas.drawLine(9.4f, 12f, 20f, 12f, stroke);
                 canvas.drawLine(9.4f, 16.8f, 20f, 16.8f, stroke);
+                break;
+            }
+            case THEME: {
+                // 明暗主题：半实心圆 + 外侧光芒
+                canvas.drawCircle(12f, 12f, 5.2f, stroke);
+                rect.set(6.8f, 6.8f, 17.2f, 17.2f);
+                path.reset();
+                path.addArc(rect, 90f, 180f);
+                path.close();
+                canvas.drawPath(path, fill);
+                for (int i = 0; i < 8; i++) {
+                    double a = Math.PI / 4 * i;
+                    float x1 = (float) (12 + Math.cos(a) * 7.4);
+                    float y1 = (float) (12 + Math.sin(a) * 7.4);
+                    float x2 = (float) (12 + Math.cos(a) * 9.4);
+                    float y2 = (float) (12 + Math.sin(a) * 9.4);
+                    canvas.drawLine(x1, y1, x2, y2, stroke);
+                }
                 break;
             }
             default:

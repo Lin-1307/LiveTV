@@ -59,6 +59,7 @@ public class SearchDialog extends Dialog {
     private static final int VOD_DEBOUNCE_MS = 420;
     private static final int VOD_MAX_RESULTS = 90;
     private static final int VOD_MAX_PAGES = 10;   // 首字母检索时单个源最多翻页数（每页约 20 条）
+    private static final int VOD_POOL_SIZE = 8;
     private static final int VOD_SUGGEST_MAX = 8;
     private static final int VOD_CONNECT_MS = 4500;
     private static final int VOD_READ_MS = 6500;
@@ -66,7 +67,13 @@ public class SearchDialog extends Dialog {
     private final VodRepository vodRepo;
     private final OnVodPicked vodCallback;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService vodPool = Executors.newFixedThreadPool(6);
+    private final ExecutorService vodPool = Executors.newFixedThreadPool(VOD_POOL_SIZE);
+    /** 大屏（电视 / 平板）：选中结果进入详情 / 播放时只隐藏窗口，返回时恢复到原搜索结果。 */
+    private final boolean keepOnPick;
+    /** 真正 dismiss 后为 true；隐藏（hide）期间仍为 false，异步检索结果可继续写入列表。 */
+    private boolean closed = false;
+    private int lastPickedPos = 0;
+    private int restorePos = -1;
 
     private EditText editText;
     private TextView titleView;
@@ -125,6 +132,7 @@ public class SearchDialog extends Dialog {
         super(context, android.R.style.Theme_Material_Dialog_NoActionBar);
         this.vodRepo = vodRepo;
         this.vodCallback = vodCallback;
+        this.keepOnPick = !Ui.isCompact(context);
         // 先把历史上看过 / 搜到过的片名载入本地首字母索引，输入首字母即可立即联想
         PinyinUtil.init(context);
         try {
@@ -153,8 +161,8 @@ public class SearchDialog extends Dialog {
         // Same navy glass card as AppDialog (设置 / 我的源 dialogs) so every popup shares the app UI.
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Ui.gradientStroke(new int[]{0xFF172231, 0xFF11161F},
-                GradientDrawable.Orientation.TOP_BOTTOM, 22, 0x332F4B6E, 1.2f, c));
+        card.setBackground(Ui.gradientStroke(new int[]{AppTheme.c(0xFF172231), AppTheme.c(0xFF11161F)},
+                GradientDrawable.Orientation.TOP_BOTTOM, 22, AppTheme.c(0x332F4B6E), 1.2f, c));
         card.setPadding(Ui.dp(c, compact ? 14 : 26), Ui.dp(c, compact ? 12 : 18),
                 Ui.dp(c, compact ? 14 : 26), Ui.dp(c, compact ? 12 : 18));
         card.setClickable(true);
@@ -214,7 +222,7 @@ public class SearchDialog extends Dialog {
         titleView = Ui.tv(c, "搜索影视", compact ? 18f : 21f, VodTheme.TEXT, 700);
         header.addView(titleView, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
-        hintView = Ui.tv(c, "片名 / 首字母，如 流浪地球、lldq", 12f, 0xFF657B93, 400);
+        hintView = Ui.tv(c, "片名 / 首字母，如 流浪地球、lldq", 12f, AppTheme.c(0xFF657B93), 400);
         if (compact) hintView.setVisibility(View.GONE);
         header.addView(hintView);
 
@@ -224,8 +232,8 @@ public class SearchDialog extends Dialog {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setAddStatesFromChildren(true);
         StateListDrawable boxBg = new StateListDrawable();
-        boxBg.addState(new int[]{android.R.attr.state_focused}, Ui.roundStroke(0xFF10151F, 12, Ui.ACCENT, 1.6f, c));
-        boxBg.addState(new int[]{}, Ui.roundStroke(0xFF10151F, 12, 0x33FFFFFF, 1f, c));
+        boxBg.addState(new int[]{android.R.attr.state_focused}, Ui.roundStroke(AppTheme.c(0xFF10151F), 12, Ui.ACCENT, 1.6f, c));
+        boxBg.addState(new int[]{}, Ui.roundStroke(AppTheme.c(0xFF10151F), 12, AppTheme.c(0x33FFFFFF), 1f, c));
         box.setBackground(boxBg);
         box.setPadding(Ui.dp(c, compact ? 12 : 16), Ui.dp(c, compact ? 8 : 11), Ui.dp(c, compact ? 12 : 16), Ui.dp(c, compact ? 8 : 11));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -233,13 +241,13 @@ public class SearchDialog extends Dialog {
         card.addView(box, blp);
 
         IconView searchIcon = new IconView(c, IconView.SEARCH);
-        searchIcon.setColor(0xFF8B9EB5);
+        searchIcon.setColor(AppTheme.c(0xFF8B9EB5));
         box.addView(searchIcon, new LinearLayout.LayoutParams(Ui.dp(c, 20), Ui.dp(c, 20)));
 
         editText = new EditText(c);
         editText.setBackground(null);
-        editText.setTextColor(0xFFFFFFFF);
-        editText.setHintTextColor(0xFF657B93);
+        editText.setTextColor(AppTheme.ink());
+        editText.setHintTextColor(AppTheme.c(0xFF657B93));
         editText.setHint("搜索影视，如 流浪地球、庆余年、lldq…");
         editText.setTextSize(compact ? 16f : 18f);
         editText.setTypeface(Ui.font(c, 400));
@@ -321,7 +329,7 @@ public class SearchDialog extends Dialog {
             chip.setIncludeFontPadding(false);
             chip.setSingleLine(true);
             chip.setGravity(Gravity.CENTER);
-            chip.setTextColor(Ui.interactiveTextColor(0xFFB4C2D4, 0xFFFFFFFF));
+            chip.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFB4C2D4), 0xFFFFFFFF));
             chip.setBackground(Ui.chipBg(c));
             chip.setPadding(Ui.dp(c, compact ? 13 : 15), Ui.dp(c, compact ? 8 : 9), Ui.dp(c, compact ? 13 : 15), Ui.dp(c, compact ? 8 : 9));
             chip.setFocusable(true);
@@ -382,10 +390,10 @@ public class SearchDialog extends Dialog {
         rhlp.rightMargin = Ui.dp(c, 4);
         card.addView(resHeader, rhlp);
 
-        countView = Ui.tv(c, "", 13f, 0xFF8BB0E5, 600);
+        countView = Ui.tv(c, "", 13f, AppTheme.c(0xFF8BB0E5), 600);
         resHeader.addView(countView, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
-        resHint = Ui.tv(c, "OK 打开所选结果 · 返回关闭", 12f, 0xFF657B93, 400);
+        resHint = Ui.tv(c, "OK 打开所选结果 · 返回关闭", 12f, AppTheme.c(0xFF657B93), 400);
         if (compact) resHint.setVisibility(View.GONE);
         resHeader.addView(resHint);
 
@@ -405,7 +413,7 @@ public class SearchDialog extends Dialog {
         resArea.addView(resultsView, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         emptyView = new TextView(c);
-        emptyView.setTextColor(0xFF7F92AA);
+        emptyView.setTextColor(AppTheme.c(0xFF7F92AA));
         emptyView.setTypeface(Ui.font(c, 400));
         emptyView.setTextSize(14f);
         emptyView.setIncludeFontPadding(false);
@@ -485,7 +493,7 @@ public class SearchDialog extends Dialog {
                 | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         WindowManager.LayoutParams attrs = w.getAttributes();
-        attrs.dimAmount = 0.72f;
+        attrs.dimAmount = AppTheme.light() ? 0.42f : 0.72f;
         if (Build.VERSION.SDK_INT >= 28) {
             attrs.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
                     ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -525,18 +533,46 @@ public class SearchDialog extends Dialog {
 
     @Override
     public void show() {
+        closed = false;
         super.show();
         final Window w = getWindow();
         if (w != null) {
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
             configureWindow(w);
         }
-        editText.post(new Runnable() {
-            @Override
-            public void run() {
-                editText.requestFocus();
-            }
-        });
+        final int restore = restorePos;
+        restorePos = -1;
+        if (restore >= 0 && resultsView != null) {
+            // 从播放界面返回：滚回并聚焦进入播放前所选的那条结果，不再弹出输入法
+            resultsView.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (closed || resultsView == null) return;
+                    if (items.isEmpty()) {
+                        if (editText != null) editText.requestFocus();
+                        return;
+                    }
+                    final int pos = Math.max(0, Math.min(restore, items.size() - 1));
+                    resultsView.scrollToPosition(pos);
+                    resultsView.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (closed || resultsView == null) return;
+                            View v = layoutManager.findViewByPosition(pos);
+                            if (v != null) v.requestFocus();
+                            else if (editText != null) editText.requestFocus();
+                        }
+                    });
+                }
+            });
+        } else {
+            editText.post(new Runnable() {
+                @Override
+                public void run() {
+                    editText.requestFocus();
+                }
+            });
+        }
         if (dialogRoot != null) {
             dialogRoot.post(new Runnable() {
                 @Override
@@ -552,6 +588,7 @@ public class SearchDialog extends Dialog {
 
     @Override
     public void dismiss() {
+        closed = true;
         cancelVodSearch();
         main.removeCallbacks(vodDebounce);
         try {
@@ -561,6 +598,26 @@ public class SearchDialog extends Dialog {
             vodPool.shutdownNow();
         } catch (Throwable ignored) {}
         super.dismiss();
+    }
+
+    /** 大屏选中结果后只隐藏窗口（检索线程池与已加载结果保留），返回时由 {@link #showAgainAtResult()} 恢复。 */
+    private void hideForPick(int pos) {
+        lastPickedPos = Math.max(0, pos);
+        main.removeCallbacks(vodDebounce);
+        try {
+            hide();
+        } catch (Throwable ignored) {}
+    }
+
+    /** 从播放界面返回：重新显示搜索弹窗并聚焦上次进入播放的那条结果。 */
+    public void showAgainAtResult() {
+        if (closed) return;
+        restorePos = lastPickedPos;
+        show();
+    }
+
+    public boolean isClosed() {
+        return closed;
     }
 
     // ------------------------------------------------------------------ query handling (vod only)
@@ -650,6 +707,20 @@ public class SearchDialog extends Dialog {
             return;
         }
         final List<VodSource> ordered = new ArrayList<>(vodRepo.sources());
+        // 优先并发检索已知可用的采集源，未知状态次之，已知失效的源排最后，避免慢源 / 死源拖住首屏结果
+        try {
+            java.util.Collections.sort(ordered, new java.util.Comparator<VodSource>() {
+                private int rank(VodSource s) {
+                    Boolean h = s == null ? null : vodRepo.healthOf(s.key);
+                    return h == null ? 1 : (h.booleanValue() ? 0 : 2);
+                }
+
+                @Override
+                public int compare(VodSource a, VodSource b) {
+                    return rank(a) - rank(b);
+                }
+            });
+        } catch (Throwable ignored) {}
         if (vodPinyin) {
             // 暴风资源的服务端搜索支持首字母（wd=lldq → 流浪地球…），排到队首让联想词尽快出现
             for (int i = 0; i < ordered.size(); i++) {
@@ -669,6 +740,8 @@ public class SearchDialog extends Dialog {
             vodPool.execute(new Runnable() {
                 @Override
                 public void run() {
+                    // 用户已继续输入 / 关闭弹窗：排队中的旧任务直接跳过，不再发起无效请求
+                    if (vodToken != token || Thread.currentThread().isInterrupted()) return;
                     VodApi.Page page;
                     try {
                         page = VodApi.searchPage(src, kw, 1, VOD_CONNECT_MS, VOD_READ_MS);
@@ -723,7 +796,7 @@ public class SearchDialog extends Dialog {
      */
     private void onVodPageDone(final int token, final VodSource src, final String kw, final int pg,
                                final VodApi.Page page) {
-        if (token != vodToken || !isShowing() || !vodSearching) return;
+        if (token != vodToken || closed || !vodSearching) return;
         List<VodItem> picked = new ArrayList<>();
         if (page != null) {
             if (vodPinyin) {
@@ -895,7 +968,7 @@ public class SearchDialog extends Dialog {
             return;
         }
         suggestScroll.setVisibility(View.VISIBLE);
-        TextView lead = Ui.tv(c, "猜你想搜", 12f, 0xFF657B93, 500);
+        TextView lead = Ui.tv(c, "猜你想搜", 12f, AppTheme.c(0xFF657B93), 500);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         llp.rightMargin = Ui.dp(c, 8);
         suggestRow.addView(lead, llp);
@@ -908,7 +981,7 @@ public class SearchDialog extends Dialog {
             chip.setIncludeFontPadding(false);
             chip.setSingleLine(true);
             chip.setGravity(Gravity.CENTER);
-            chip.setTextColor(Ui.interactiveTextColor(0xFFCFE3FF, 0xFFFFFFFF));
+            chip.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFCFE3FF), 0xFFFFFFFF));
             chip.setBackground(Ui.chipBg(c));
             chip.setPadding(Ui.dp(c, 13), Ui.dp(c, 7), Ui.dp(c, 13), Ui.dp(c, 7));
             chip.setFocusable(true);
@@ -1014,8 +1087,8 @@ public class SearchDialog extends Dialog {
 
         TextView icon = new TextView(c);
         icon.setGravity(Gravity.CENTER);
-        icon.setBackground(Ui.round(0xFF1E293B, 11, c));
-        icon.setTextColor(0xFF9BB9DF);
+        icon.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 11, c));
+        icon.setTextColor(AppTheme.c(0xFF9BB9DF));
         icon.setTypeface(Ui.font(c, 700));
         icon.setTextSize(15f);
         icon.setIncludeFontPadding(false);
@@ -1028,22 +1101,22 @@ public class SearchDialog extends Dialog {
         clp.leftMargin = Ui.dp(c, 12);
         row.addView(col, clp);
 
-        TextView name = Ui.tv(c, "", 15f, 0xFFEEF3F9, 600);
+        TextView name = Ui.tv(c, "", 15f, AppTheme.c(0xFFEEF3F9), 600);
         col.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView desc = Ui.tv(c, "", 12f, 0xFF7F92AA, 400);
+        TextView desc = Ui.tv(c, "", 12f, AppTheme.c(0xFF7F92AA), 400);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dlp.topMargin = Ui.dp(c, 3);
         col.addView(desc, dlp);
 
         TextView tag = new TextView(c);
-        tag.setTextColor(0xFF8BB0E5);
+        tag.setTextColor(AppTheme.c(0xFF8BB0E5));
         tag.setTypeface(Ui.font(c, 500));
         tag.setTextSize(11.5f);
         tag.setIncludeFontPadding(false);
         tag.setSingleLine(true);
         tag.setGravity(Gravity.CENTER);
-        tag.setBackground(Ui.round(0xFF1E2A3A, 16, c));
+        tag.setBackground(Ui.round(AppTheme.c(0xFF1E2A3A), 16, c));
         tag.setPadding(Ui.dp(c, 10), Ui.dp(c, 5), Ui.dp(c, 10), Ui.dp(c, 5));
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tlp.leftMargin = Ui.dp(c, 10);
@@ -1102,7 +1175,14 @@ public class SearchDialog extends Dialog {
             h.itemView.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    dismiss();
+                    int pos = h.getBindingAdapterPosition();
+                    if (pos < 0) pos = position;
+                    if (keepOnPick) {
+                        // 电视 / 大屏：不销毁结果，只隐藏，播放返回后仍停留在搜索结果
+                        hideForPick(pos);
+                    } else {
+                        dismiss();
+                    }
                     if (vodCallback != null) vodCallback.onPicked(hit.source, it);
                 }
             });

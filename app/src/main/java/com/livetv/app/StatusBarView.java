@@ -36,7 +36,7 @@ public class StatusBarView extends LinearLayout {
         setOrientation(VERTICAL);
         // Vertical gradient approximating rgba(0,0,0,.7) -> rgba(0,0,0,.2), plus transparent fallback.
         GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xB3000000, 0x22000000});
+                new int[]{AppTheme.c(0xB3000000), AppTheme.c(0x22000000)});
         setBackground(bg);
 
         LinearLayout row = new LinearLayout(c);
@@ -49,12 +49,12 @@ public class StatusBarView extends LinearLayout {
         LinearLayout left = new LinearLayout(c);
         left.setOrientation(HORIZONTAL);
         left.setGravity(Gravity.CENTER_VERTICAL);
-        timeView = Ui.tv(c, "00:00", 19f, 0xFFEAEEF2, 600);
+        timeView = Ui.tv(c, "00:00", 19f, AppTheme.c(0xFFEAEEF2), 600);
         timeView.setLetterSpacing(0.02f);
         left.addView(timeView);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         dlp.leftMargin = Ui.dp(c, 16);
-        dateView = Ui.tv(c, "", 14.5f, 0xFF9AA6B2, 400);
+        dateView = Ui.tv(c, "", 14.5f, AppTheme.c(0xFF9AA6B2), 400);
         left.addView(dateView, dlp);
         row.addView(left, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
@@ -66,7 +66,7 @@ public class StatusBarView extends LinearLayout {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Ui.dp(c, 22), Ui.dp(c, 20));
         right.addView(signal, slp);
 
-        batteryText = Ui.tv(c, "82%", 12.5f, 0xFFB0C8E0, 500);
+        batteryText = Ui.tv(c, "82%", 12.5f, AppTheme.c(0xFFB0C8E0), 500);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         blp.leftMargin = Ui.dp(c, 22);
         right.addView(batteryText, blp);
@@ -80,15 +80,15 @@ public class StatusBarView extends LinearLayout {
         LinearLayout profile = new LinearLayout(c);
         profile.setOrientation(HORIZONTAL);
         profile.setGravity(Gravity.CENTER_VERTICAL);
-        profile.setBackground(Ui.round(0x14FFFFFF, 40, c));
+        profile.setBackground(Ui.round(AppTheme.c(0x14FFFFFF), 40, c));
         profile.setPadding(Ui.dp(c, 7), Ui.dp(c, 5), Ui.dp(c, 14), Ui.dp(c, 5));
         TextView avatar = Ui.label(c, "A", 13f, Color.WHITE, 600);
         GradientDrawable avBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF3A6EA5, 0xFF1E3B5C});
+                new int[]{AppTheme.c(0xFF3A6EA5), AppTheme.c(0xFF1E3B5C)});
         avBg.setShape(GradientDrawable.OVAL);
         avatar.setBackground(avBg);
         profile.addView(avatar, new LayoutParams(Ui.dp(c, 32), Ui.dp(c, 32)));
-        TextView name = Ui.tv(c, "Alex", 13f, 0xFFD0DAE8, 400);
+        TextView name = Ui.tv(c, "Alex", 13f, AppTheme.c(0xFFD0DAE8), 400);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         nlp.leftMargin = Ui.dp(c, 10);
         profile.addView(name, nlp);
@@ -100,7 +100,7 @@ public class StatusBarView extends LinearLayout {
         row.addView(right, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         View divider = new View(c);
-        divider.setBackgroundColor(0x0DFFFFFF);
+        divider.setBackgroundColor(AppTheme.c(0x0DFFFFFF));
         addView(divider, new LayoutParams(LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(c, 1))));
 
         refreshTimeAndBattery();
@@ -159,7 +159,8 @@ public class StatusBarView extends LinearLayout {
             float x = (getWidth() - total) / 2f;
             float bottom = getHeight() / 2f + 9f * density;
             for (int i = 0; i < heights.length; i++) {
-                paint.setColor(Color.argb(alphas[i], 0xB0, 0xC8, 0xE0));
+                paint.setColor(AppTheme.light() ? Color.argb(alphas[i], 0x47, 0x55, 0x69)
+                        : Color.argb(alphas[i], 0xB0, 0xC8, 0xE0));
                 float h = heights[i] * density;
                 float left = x + i * (w + gap);
                 canvas.drawRoundRect(new RectF(left, bottom - h, left + w, bottom), w / 2f, w / 2f, paint);
@@ -187,7 +188,7 @@ public class StatusBarView extends LinearLayout {
             super.onDraw(canvas);
             float d = getResources().getDisplayMetrics().density;
             float stroke = 1.5f * d;
-            paint.setColor(0xFFB0C8E0);
+            paint.setColor(AppTheme.c(0xFFB0C8E0));
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(stroke);
             RectF body = new RectF(stroke / 2f, stroke / 2f, getWidth() - 5f * d, getHeight() - stroke / 2f);
@@ -199,7 +200,7 @@ public class StatusBarView extends LinearLayout {
             float fillW = (body.width() - 2 * innerPad) * (percent / 100f);
             if (fillW > 0) {
                 RectF fill = new RectF(body.left + innerPad, body.top + innerPad, body.left + innerPad + fillW, body.bottom - innerPad);
-                paint.setColor(0xFFB0C8E0);
+                paint.setColor(AppTheme.c(0xFFB0C8E0));
                 canvas.drawRoundRect(fill, 1.5f * d, 1.5f * d, paint);
             }
         }
