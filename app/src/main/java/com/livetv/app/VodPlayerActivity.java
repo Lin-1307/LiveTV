@@ -171,6 +171,7 @@ public class VodPlayerActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AppTheme.apply(this);
+        Ui.applyTvFontScale(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT >= 19) {
             getWindow().getDecorView().setSystemUiVisibility(
@@ -314,6 +315,7 @@ public class VodPlayerActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        Ui.applyTvFontScale(this);
         if (pal != null && PlayerPalette.resolve(this) != pal) {
             // 跟随系统切换深 / 浅色：重建播放器界面整体换肤，保留当前集与播放进度
             recreate();

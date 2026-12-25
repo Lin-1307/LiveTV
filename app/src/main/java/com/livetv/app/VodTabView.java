@@ -29,6 +29,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -64,6 +65,9 @@ public class VodTabView extends FrameLayout {
 
         /** 搜索 chip in the header. */
         void onOpenSearch();
+
+        /** 从搜索结果进入的详情返回到列表时触发：恢复此前隐藏的搜索结果弹窗。 */
+        void onReturnToSearch();
     }
 
     private static final String TAG = "LiveTV";
@@ -235,7 +239,8 @@ public class VodTabView extends FrameLayout {
     private LinearLayout detailView;
     private LinearLayout detailHead, detailHeadRow1, detailTitleRow;
     private LinearLayout detailBodyHost, contentRow, detailTopRow, detailCompact, leftCol, rightCol, infoCard, groupHead;
-    private ScrollView detailScroll, descScroll;
+    private NestedScrollView detailScroll;
+    private ScrollView descScroll;
     private PosterBox posterBox;
     private TextView detailDescFull, groupHint;
     private TextView detailBack;
@@ -266,6 +271,10 @@ public class VodTabView extends FrameLayout {
     private int detailToken = 0;
     private int currentGroupIndex = 0;
     private int lastOpenedPos = 0;
+    /** 当前详情是否由搜索结果打开：返回列表时优先恢复搜索结果弹窗（结果保持原样）。 */
+    private boolean detailFromSearch = false;
+    /** 2027 新年主题：背景装饰层（海报字「2027」/ 竖排「羊年」/ 两串鞭炮 / 飘雪；其他主题为 null）。 */
+    private SnowfallView snowView;
 
     private final Runnable clockTick = new Runnable() {
         @Override
@@ -285,6 +294,12 @@ public class VodTabView extends FrameLayout {
         reconcileMetrics();
         backdrop = VodTheme.backdrop();
         setBackground(backdrop);
+        if (AppTheme.festive()) {
+            // 2027 新年主题：背景装饰层（海报字「2027」/ 竖排「羊年」/ 两串鞭炮 / 飘雪），
+            // 位于所有内容下方，不拦截焦点与触摸；不再使用方框徽章
+            snowView = new SnowfallView(c);
+            addView(snowView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        }
         buildBrowse(c);
         buildDetail(c);
         refreshHeader();
@@ -1006,8 +1021,8 @@ public class VodTabView extends FrameLayout {
         detailBadge.setTextColor(AppTheme.c(0xFF9BB9DF));
         detailTitleRow.addView(detailBadge);
 
-        // ---- scroll host: in compact mode the poster / info / play lines scroll above the episode grid
-        detailScroll = new ScrollView(c);
+        // ---- scroll host: on phones the whole poster / info / play lines / episodes page scrolls together
+        detailScroll = new NestedScrollView(c);
         detailScroll.setVerticalScrollBarEnabled(false);
         detailScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         detailScroll.setFocusable(false);
@@ -1265,7 +1280,27 @@ public class VodTabView extends FrameLayout {
         }
     }
 
-    /** Detail: TV = poster left + info/episodes right; phone = stacked scrollable poster/info above the episode grid. */
+    /** Keeps 选集 label + episode grid as the last two children of rightCol (order: groupScroll, epLabel, epArea). */
+    private void ensureEpisodesInRightCol() {
+        if (epLabel.getParent() != rightCol) {
+            detachFromParent(epLabel);
+            rightCol.addView(epLabel, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        }
+        if (epArea.getParent() != rightCol) {
+            detachFromParent(epArea);
+            rightCol.addView(epArea, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        }
+        if (rightCol.indexOfChild(epLabel) < rightCol.indexOfChild(groupScroll)) {
+            detachFromParent(epLabel);
+            rightCol.addView(epLabel, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        }
+        if (rightCol.indexOfChild(epArea) < rightCol.indexOfChild(epLabel)) {
+            detachFromParent(epArea);
+            rightCol.addView(epArea, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    /** Detail: TV = poster left + info/episodes right; phone = one scrollable page (poster / info / lines / episodes). */
     private void applyDetailLayout() {
         if (detailView == null) return;
         Context c = getContext();
@@ -1282,11 +1317,33 @@ public class VodTabView extends FrameLayout {
         detailTitle.setLayoutParams(dtlp);
 
         if (compact) {
-            // move contentRow into the scroll host at the top of the page
+            // Phone: the whole detail page (poster / info / play lines / episodes) scrolls as one page.
+            // The play-line chips therefore can never be sliced by a split viewport, and the episode grid
+            // flows right below them instead of sitting in a half-screen box that is mostly empty.
+            ensureEpisodesInRightCol();
+            LinearLayout.LayoutParams ellp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            ellp.topMargin = Ui.dp(c, 8);
+            epLabel.setLayoutParams(ellp);
+            LinearLayout.LayoutParams ealp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            ealp.topMargin = Ui.dp(c, 4);
+            epArea.setLayoutParams(ealp);
+            epArea.setMinimumHeight(Ui.dp(c, 56));
+
+            // episode grid grows with its rows inside the page scroll (no inner scrolling, no nested gesture conflict)
+            FrameLayout.LayoutParams glp = (FrameLayout.LayoutParams) epGrid.getLayoutParams();
+            glp.height = LayoutParams.WRAP_CONTENT;
+            epGrid.setLayoutParams(glp);
+            epGrid.setNestedScrollingEnabled(true);
+            epGrid.setPadding(0, 0, 0, Ui.dp(c, 4));
+            FrameLayout.LayoutParams lblp = (FrameLayout.LayoutParams) epLoadingBox.getLayoutParams();
+            lblp.height = LayoutParams.WRAP_CONTENT;
+            epLoadingBox.setLayoutParams(lblp);
+            epLoadingBox.setPadding(0, Ui.dp(c, 14), 0, Ui.dp(c, 14));
+
             if (contentRow.getParent() != detailScroll) {
                 detachFromParent(contentRow);
                 detailScroll.removeAllViews();
-                ScrollView.LayoutParams sp = new ScrollView.LayoutParams(
+                NestedScrollView.LayoutParams sp = new NestedScrollView.LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
                 sp.topMargin = Ui.dp(c, 10);
                 detailScroll.addView(contentRow, sp);
@@ -1295,22 +1352,6 @@ public class VodTabView extends FrameLayout {
                 int idx = detailView.indexOfChild(detailHead) + 1;
                 detailView.addView(detailScroll, idx, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
             }
-            // episodes become a sibling below the scroll host so both halves scroll independently
-            if (epLabel.getParent() != detailView) {
-                detachFromParent(epLabel);
-                int idx = detailView.indexOfChild(detailScroll) + 1;
-                detailView.addView(epLabel, idx, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-            }
-            if (epArea.getParent() != detailView) {
-                detachFromParent(epArea);
-                int idx = detailView.indexOfChild(epLabel) + 1;
-                LinearLayout.LayoutParams ealp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
-                ealp.topMargin = Ui.dp(c, 4);
-                detailView.addView(epArea, idx, ealp);
-            }
-            LinearLayout.LayoutParams ellp = (LinearLayout.LayoutParams) epLabel.getLayoutParams();
-            ellp.topMargin = Ui.dp(c, 8);
-            epLabel.setLayoutParams(ellp);
 
             contentRow.setOrientation(LinearLayout.VERTICAL);
 
@@ -1340,19 +1381,9 @@ public class VodTabView extends FrameLayout {
             descScroll.setNestedScrollingEnabled(false);
 
             groupHint.setVisibility(View.GONE);
-            epGrid.setPadding(0, 0, 0, Ui.dp(c, 4));
         } else {
-            // TV: contentRow directly under the header; episodes inside the right column
-            if (epLabel.getParent() != rightCol) {
-                detachFromParent(epLabel);
-                rightCol.addView(epLabel, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-            }
-            if (epArea.getParent() != rightCol) {
-                detachFromParent(epArea);
-                LinearLayout.LayoutParams ealp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
-                ealp.topMargin = Ui.dp(c, 8);
-                rightCol.addView(epArea, ealp);
-            }
+            // TV: contentRow directly under the header; episodes inside the right column (unchanged TV layout)
+            ensureEpisodesInRightCol();
             detachFromParent(contentRow);
             detailScroll.removeAllViews();
             detachFromParent(detailScroll);
@@ -1365,6 +1396,18 @@ public class VodTabView extends FrameLayout {
             LinearLayout.LayoutParams ellp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
             ellp.topMargin = Ui.dp(c, 10);
             epLabel.setLayoutParams(ellp);
+            LinearLayout.LayoutParams ealp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
+            ealp.topMargin = Ui.dp(c, 8);
+            epArea.setLayoutParams(ealp);
+            epArea.setMinimumHeight(0);
+            FrameLayout.LayoutParams glp = (FrameLayout.LayoutParams) epGrid.getLayoutParams();
+            glp.height = LayoutParams.MATCH_PARENT;
+            epGrid.setLayoutParams(glp);
+            epGrid.setNestedScrollingEnabled(false);
+            FrameLayout.LayoutParams lblp = (FrameLayout.LayoutParams) epLoadingBox.getLayoutParams();
+            lblp.height = LayoutParams.MATCH_PARENT;
+            epLoadingBox.setLayoutParams(lblp);
+            epLoadingBox.setPadding(0, 0, 0, 0);
 
             contentRow.setOrientation(LinearLayout.HORIZONTAL);
             leftCol.setGravity(Gravity.TOP);
@@ -1654,6 +1697,7 @@ public class VodTabView extends FrameLayout {
     /** Entry used by global search: open a detail straight from a result. */
     public void openDetailFromOutside(VodSource src, VodItem item) {
         if (src == null || item == null) return;
+        detailFromSearch = false;
         if (liveMode) exitLive();
         if (settingsMode) exitSettings(true);
         if (mineMode || historyMode) {
@@ -1692,6 +1736,13 @@ public class VodTabView extends FrameLayout {
             updateFooter();
         }
         openDetail(src, item, -1);
+        // 搜索进入的详情：返回列表 / BACK 时恢复搜索结果弹窗，而不是回到普通分类网格
+        detailFromSearch = true;
+    }
+
+    /** 当前是否正在展示影视详情（供宿主判断从播放器 / 后台返回时是否恢复搜索弹窗）。 */
+    public boolean isDetailVisible() {
+        return detailVisible;
     }
 
     // ================================================================ browse: header / nav / footer
@@ -3554,9 +3605,11 @@ public class VodTabView extends FrameLayout {
         detailSourceObj = src;
         detailItem = item;
         lastOpenedPos = fromPos;
+        detailFromSearch = false;
         detailVisible = true;
         browseView.setVisibility(View.GONE);
         detailView.setVisibility(View.VISIBLE);
+        detailScroll.scrollTo(0, 0);
         currentGroupIndex = 0;
         renderDetail(false);
         focusDetailInitial();
@@ -3565,11 +3618,17 @@ public class VodTabView extends FrameLayout {
 
     private void showBrowse() {
         if (!detailVisible) return;
+        boolean fromSearch = detailFromSearch;
+        detailFromSearch = false;
         detailVisible = false;
         detailToken++;
         detailView.setVisibility(View.GONE);
         browseView.setVisibility(View.VISIBLE);
         if (mineMode) leaveMine();
+        if (fromSearch && listener != null) {
+            // 从搜索结果打开的详情：返回时恢复搜索弹窗（关键词与已加载结果保留）
+            listener.onReturnToSearch();
+        }
         if (!loadedOnce && state != ST_LOADING) {
             // Detail was opened straight from search for another source: load its grid now.
             pendingFocusGrid = true;

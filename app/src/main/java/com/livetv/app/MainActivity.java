@@ -46,10 +46,12 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AppTheme.apply(this);
+        Ui.applyTvFontScale(this);
         setupImmersiveWindow();
         repo = ChannelRepository.get(this);
         vodRepo = VodRepository.get(this);
         prefs = new PlaybackPrefs(this);
+        handleUpdateIntent(getIntent());
 
         int lastIdx = repo.indexOfId(prefs.getLastChannelId());
         if (lastIdx < 0) lastIdx = 0;
@@ -75,6 +77,12 @@ public class MainActivity extends Activity {
             @Override
             public void onOpenSearch() {
                 openSearch();
+            }
+
+            @Override
+            public void onReturnToSearch() {
+                // 从搜索结果进入详情后返回列表：恢复被隐藏的搜索弹窗（关键词与结果都还在）
+                if (hasHiddenSearch()) searchDlg.showAgainAtResult();
             }
         });
 
@@ -204,17 +212,17 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         vodTab.onHomeResumed();
-        // 电视端：从搜索结果进入详情 / 播放后返回，恢复被隐藏的搜索结果弹窗（聚焦上次选择的结果）
+        // 退到后台再回来时若仍停留在搜索结果对应的详情页，不抢弹搜索窗；详情 → 返回列表由 onReturnToSearch 恢复
         if (restoreSearchOnResume) {
             restoreSearchOnResume = false;
-            if (hasHiddenSearch()) searchDlg.showAgainAtResult();
+            if (hasHiddenSearch() && vodTab != null && !vodTab.isDetailVisible()) searchDlg.showAgainAtResult();
         }
     }
 
     @Override
     protected void onPause() {
-        // 被播放器（或其他界面）盖住时记下：回来后要把隐藏的搜索结果恢复出来
-        if (hasHiddenSearch()) restoreSearchOnResume = true;
+        // 离开应用时记下被隐藏的搜索结果；返回时由 onResume 视所在页面决定是否恢复
+        if (hasHiddenSearch() && vodTab != null && !vodTab.isDetailVisible()) restoreSearchOnResume = true;
         vodTab.onHomePaused();
         super.onPause();
     }
@@ -226,11 +234,28 @@ public class MainActivity extends Activity {
     }
 
     /** Rotation on phones (configChanges keeps the activity alive): re-apply responsive layouts. */
+    /** 点击更新通知「点按安装」进入：拉起系统安装器安装已下载的 APK。 */
+    private void handleUpdateIntent(Intent intent) {
+        if (intent == null) return;
+        if (UpdateDownloadService.ACTION_INSTALL_UPDATE.equals(intent.getAction())) {
+            intent.setAction(null);
+            AppUpdater.get(this).installDownloaded();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleUpdateIntent(intent);
+    }
+
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        // 跟随系统：系统深色 / 浅色切换时整个界面需要重建以套用新主题
-        if (PlayerPalette.resolve(this).light != AppTheme.light()) {
+        Ui.applyTvFontScale(this);
+        // 跟随系统：系统深色 / 浅色切换时整个界面需要重建以套用新主题（2027新年主题固定，不随系统重建）
+        if (PlayerPalette.resolve(this).kind != AppTheme.kind()) {
             rethemeToSettings = settingsTab != null && vodTab != null && vodTab.isSettingsMode();
             recreate();
             return;

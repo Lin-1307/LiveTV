@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
+import android.content.res.ColorStateList;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
@@ -29,6 +30,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.LinearLayout.LayoutParams;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -68,9 +70,7 @@ public class SearchDialog extends Dialog {
     private final OnVodPicked vodCallback;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService vodPool = Executors.newFixedThreadPool(VOD_POOL_SIZE);
-    /** 大屏（电视 / 平板）：选中结果进入详情 / 播放时只隐藏窗口，返回时恢复到原搜索结果。 */
-    private final boolean keepOnPick;
-    /** 真正 dismiss 后为 true；隐藏（hide）期间仍为 false，异步检索结果可继续写入列表。 */
+    /** 选中结果进入详情时只隐藏窗口（检索线程池与已加载结果保留），从详情返回列表时恢复到原搜索结果。 */
     private boolean closed = false;
     private int lastPickedPos = 0;
     private int restorePos = -1;
@@ -90,6 +90,7 @@ public class SearchDialog extends Dialog {
     private static final String TAG = "LiveTV";
     private RecyclerView resultsView;
     private LinearLayoutManager layoutManager;
+    private ProgressBar searchSpinner;
     private LinearLayout chipsRow;
     private HorizontalScrollView suggestScroll;
     private LinearLayout suggestRow;
@@ -132,7 +133,6 @@ public class SearchDialog extends Dialog {
         super(context, android.R.style.Theme_Material_Dialog_NoActionBar);
         this.vodRepo = vodRepo;
         this.vodCallback = vodCallback;
-        this.keepOnPick = !Ui.isCompact(context);
         // 先把历史上看过 / 搜到过的片名载入本地首字母索引，输入首字母即可立即联想
         PinyinUtil.init(context);
         try {
@@ -389,6 +389,16 @@ public class SearchDialog extends Dialog {
         rhlp.leftMargin = Ui.dp(c, 4);
         rhlp.rightMargin = Ui.dp(c, 4);
         card.addView(resHeader, rhlp);
+
+        // 检索中旋转圆圈：网络检索或防抖等待期间显示，检索完成 / 无结果 / 未输入时隐藏
+        searchSpinner = new ProgressBar(c, null, android.R.attr.progressBarStyleSmall);
+        searchSpinner.setIndeterminate(true);
+        searchSpinner.setIndeterminateTintList(ColorStateList.valueOf(VodTheme.ACCENT));
+        searchSpinner.setVisibility(View.GONE);
+        searchSpinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(Ui.dp(c, 18), Ui.dp(c, 18));
+        splp.rightMargin = Ui.dp(c, 8);
+        resHeader.addView(searchSpinner, splp);
 
         countView = Ui.tv(c, "", 13f, AppTheme.c(0xFF8BB0E5), 600);
         resHeader.addView(countView, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
@@ -862,6 +872,7 @@ public class SearchDialog extends Dialog {
 
     /** 结果计数行：影视检索进度 / 最终数量（仅影视，不再包含直播频道）。 */
     private void updateCount() {
+        updateSearchSpinner();
         if (countView == null) return;
         if (query.isEmpty()) {
             countView.setText("输入片名或首字母搜索影视，如 流浪地球、lldq");
@@ -881,6 +892,15 @@ public class SearchDialog extends Dialog {
             sb.append(" · 正在准备搜索…");
         }
         countView.setText(sb.toString());
+    }
+
+    /** 是否处于「正在搜索」状态：已输入且正在联网检索，或防抖等待 / 刚发起尚未返回。 */
+    private void updateSearchSpinner() {
+        if (searchSpinner == null) return;
+        boolean active = !query.isEmpty() && !vodUnavailable
+                && (vodSearching || (!vodStarted && activeKeyword == null));
+        int want = active ? View.VISIBLE : View.GONE;
+        if (searchSpinner.getVisibility() != want) searchSpinner.setVisibility(want);
     }
 
     /** 列表为空时的占位文字：区分「正在按首字母联想 / 检索」与「检索完成仍无结果」。 */
@@ -1177,12 +1197,8 @@ public class SearchDialog extends Dialog {
                 public void onClick(View v) {
                     int pos = h.getBindingAdapterPosition();
                     if (pos < 0) pos = position;
-                    if (keepOnPick) {
-                        // 电视 / 大屏：不销毁结果，只隐藏，播放返回后仍停留在搜索结果
-                        hideForPick(pos);
-                    } else {
-                        dismiss();
-                    }
+                    // 手机与电视一致：不销毁结果，只隐藏弹窗；从详情返回列表时恢复原搜索结果
+                    hideForPick(pos);
                     if (vodCallback != null) vodCallback.onPicked(hit.source, it);
                 }
             });

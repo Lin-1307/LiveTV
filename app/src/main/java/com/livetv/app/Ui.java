@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.text.TextUtils;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -47,9 +48,9 @@ public final class Ui {
     public static int PILL_BG = 0xFF1E2530;
     public static final int WHITE = 0xFFFFFFFF;
 
-    /** 按主题重写 UI 色板（深色恢复原始值，浅色换成白底深字配色）。 */
-    static void applyTheme(boolean light) {
-        if (light) {
+    /** 按主题重写 UI 色板（深色恢复原始值，浅色换白底深字，2027新年换酒红底 + 鎏金强调）。 */
+    static void applyTheme(int kind) {
+        if (kind == AppTheme.KIND_LIGHT) {
             BG = 0xFFF1F5F9;
             BG_DEEP = 0xFFE9EEF5;
             CARD = 0xFFFFFFFF;
@@ -69,6 +70,26 @@ public final class Ui {
             ICON_TEXT = 0xFF1D4ED8;
             ICON_TEXT_LIGHT = 0xFF1D4ED8;
             PILL_BG = 0xFFE2E8F0;
+        } else if (kind == AppTheme.KIND_NEW_YEAR) {
+            BG = 0xFF1A0709;
+            BG_DEEP = 0xFF120406;
+            CARD = 0xFF2A0D11;
+            CARD_HOVER = 0xFF3A151C;
+            PANEL = 0xFF2A0D11;
+            NAV_BG = 0xFF150507;
+            ACTIVE = 0xFF4E1A22;
+            ACTIVE_STROKE = 0xFFD4A24C;
+            ACCENT = 0xFFFFC857;
+            TEXT_PRIMARY = 0xFFFFF3E0;
+            TEXT_TITLE = 0xFFFFEAD1;
+            TEXT_SOFT = 0xFFF3DAC8;
+            TEXT_MUTED = 0xFFC9A38F;
+            TEXT_DIM = 0xFFB58C76;
+            TEXT_FAINT = 0xFFA87C66;
+            ICON_BG = 0xFF3D171E;
+            ICON_TEXT = 0xFFFFD98A;
+            ICON_TEXT_LIGHT = 0xFFFFD98A;
+            PILL_BG = 0xFF3A151C;
         } else {
             BG = 0xFF0F0F14;
             BG_DEEP = 0xFF0B0B0E;
@@ -100,17 +121,43 @@ public final class Ui {
         return c.getResources().getConfiguration().smallestScreenWidthDp < 600;
     }
 
+    /** 电视 / 大屏（非 compact）控件与间距整体放大倍数：按钮、图标、内边距随之变大。 */
+    public static final float TV_DP_SCALE = 1.2f;
+
+    /** 电视 / 大屏（非 compact）统一字体放大倍数：sp 文本整体变大，沙发观看距离下也清晰。 */
+    public static final float TV_FONT_SCALE = 1.2f;
+
+    /** 非手机（电视 / 平板）返回放大倍数，手机 compact 返回 1（保持原有尺寸不变）。 */
+    private static float tvScale(Context c) {
+        return isCompact(c) ? 1f : TV_DP_SCALE;
+    }
+
+    /**
+     * 电视端把所有 sp 文本统一放大（手机端恢复系统原始比例）。直接调整 DisplayMetrics.scaledDensity，
+     * 使 setTextSize(SP) / Ui.tv 全部生效；每次 Activity onCreate 与 onConfigurationChanged 都会重新计算，
+     * 旋转屏幕或切换分辨率后不累积、不丢失。
+     */
+    public static void applyTvFontScale(Context c) {
+        try {
+            DisplayMetrics dm = c.getResources().getDisplayMetrics();
+            float fontScale = c.getResources().getConfiguration().fontScale;
+            if (fontScale <= 0f) fontScale = 1f;
+            float target = dm.density * fontScale * (isCompact(c) ? 1f : TV_FONT_SCALE);
+            if (Math.abs(dm.scaledDensity - target) > 1e-3f) dm.scaledDensity = target;
+        } catch (Throwable ignored) {}
+    }
+
     /** True while the current configuration is portrait (narrower than tall). */
     public static boolean isPortrait(Context c) {
         return c.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
     }
 
     public static int dp(Context c, float v) {
-        return Math.round(v * c.getResources().getDisplayMetrics().density);
+        return Math.round(v * tvScale(c) * c.getResources().getDisplayMetrics().density);
     }
 
     public static float dpf(Context c, float v) {
-        return v * c.getResources().getDisplayMetrics().density;
+        return v * tvScale(c) * c.getResources().getDisplayMetrics().density;
     }
 
     public static int sp(Context c, float v) {

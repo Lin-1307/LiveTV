@@ -12,14 +12,21 @@ import android.widget.TextView;
  * 播放器配色：直播 / 影视全屏播放器的控制条、选集面板、加载 / 错误遮罩、手势 HUD，
  * 以及播放器内弹出的 AppDialog（倍速 / 清晰度 / 主题等选择框）。
  *
- * 三种模式：「跟随系统」读取系统深色模式；「深色」保持原有深蓝玻璃风格；「浅色」使用白底深字配色。
+ * 四种模式：「跟随系统」读取系统深色模式；「深色」保持原有深蓝玻璃风格；「浅色」使用白底深字配色；
+ * 「2027新年」使用深酒红底 + 鎏金强调色的节庆配色（固定深色风格，不随系统切换）。
  * 该主题通过 {@link AppTheme} 全局生效：首页 / 影视 / 直播 / 设置 / 搜索弹窗 / 所有对话框与播放器共用同一套
- * 深浅色选择；本类负责全屏播放器控制条、选集面板、加载 / 错误遮罩、手势 HUD 及 AppDialog 的配色。
+ * 主题选择；本类负责全屏播放器控制条、选集面板、加载 / 错误遮罩、手势 HUD 及 AppDialog 的配色。
  */
 final class PlayerPalette {
+    static final int KIND_DARK = 0;
+    static final int KIND_LIGHT = 1;
+    static final int KIND_NEW_YEAR = 2;
+
     private static PlayerPalette DARK;
     private static PlayerPalette LIGHT;
+    private static PlayerPalette NEW_YEAR;
 
+    final int kind;
     final boolean light;
 
     // ---- shared basics
@@ -50,10 +57,12 @@ final class PlayerPalette {
     final int dialogButtonBg, dialogButtonStroke;
     final int dialogPrimaryFocus, dialogPrimaryFocusStroke;
 
-    private PlayerPalette(boolean light) {
-        this.light = light;
+    private PlayerPalette(int kind) {
+        this.kind = kind;
+        this.light = kind == KIND_LIGHT;
         if (light) {
-            backdrop = 0xFFE9EEF5;
+            // 播放界面背景固定纯黑（不随浅色主题变亮），加载 / 错误提示同样显示在黑底上
+            backdrop = 0xFF000000;
             text = 0xFF0F172A;
             soft = 0xFF334155;
             muted = 0xFF56657A;
@@ -80,11 +89,11 @@ final class PlayerPalette {
             progressTint = 0xFF1677FF;
             progressBg = 0x331E293B;
             progressBuffer = 0x661677FF;
-            loadingOverlay = 0xD9F5F7FA;
-            errorOverlay = 0xE6F8FAFC;
-            overlayTitle = 0xFF0F172A;
-            overlayDetail = 0xFF334155;
-            overlayHint = 0xFF1D4ED8;
+            loadingOverlay = 0x99000000;
+            errorOverlay = 0xCC000000;
+            overlayTitle = 0xFFFFFFFF;
+            overlayDetail = 0xFFD6E0EB;
+            overlayHint = 0xFF9CC9FF;
 
             panelScrim = 0x66101A2B;
             panelCard = 0xFFF8FAFC;
@@ -121,6 +130,77 @@ final class PlayerPalette {
             dialogButtonStroke = 0x331E293B;
             dialogPrimaryFocus = 0xFF0B63CE;
             dialogPrimaryFocusStroke = 0xFF9CC9FF;
+        } else if (kind == KIND_NEW_YEAR) {
+            // ---- 2027 新年主题：深酒红底 + 鎏金强调，暗色风格（状态栏 / 弹窗遮罩沿用深色逻辑）
+            // 播放界面背景固定纯黑
+            backdrop = 0xFF000000;
+            text = 0xFFFFF3E0;
+            soft = 0xFFF3DAC8;
+            muted = 0xFFC9A38F;
+            hint = 0xFFC9A38F;
+            faint = 0xFFA87C66;
+            accent = 0xFFFFC857;
+            accentText = 0xFFFFD98A;
+            accentDark = 0xFF2A0D11;
+            accentRing = 0xFFFFE9B0;
+            accentSoft = 0x66FFC857;
+
+            barTopStart = 0xD91A0709;
+            barTopEnd = 0x001A0709;
+            barBottomStart = 0x001A0709;
+            barBottomEnd = 0xE6120405;
+            pillBg = 0xFF3A151C;
+            pillStroke = 0x33FFD9A0;
+            pillText = 0xFFFFD98A;
+            touchBg = 0x4D2A0D11;
+            touchStroke = 0x59FFD9A0;
+            touchText = 0xFFFFF3E0;
+            touchPressedText = 0xFF2A0D11;
+
+            progressTint = 0xFFFFC857;
+            progressBg = 0x40FFD9A0;
+            progressBuffer = 0x99FFC857;
+            loadingOverlay = 0x99000000;
+            errorOverlay = 0xCC000000;
+            overlayTitle = 0xFFFFF3E0;
+            overlayDetail = 0xFFF3DAC8;
+            overlayHint = 0xFFFFD98A;
+
+            panelScrim = 0x99000000;
+            panelCard = 0xFF260C10;
+            panelStroke = 0x40FFD9A0;
+            panelCountBg = 0xFF3A151C;
+            panelCountText = 0xFFFFD98A;
+            chipBg = 0xFF34131A;
+            chipStroke = 0x26FFD9A0;
+            chipText = 0xFFE8C8B0;
+            chipSelectedBg = 0xFF5A1F27;
+            chipSelectedStroke = 0xFFFFC857;
+            chipSelectedText = 0xFFFFD98A;
+            popupBg = 0xF2260C10;
+            popupStroke = 0x40FFD9A0;
+            popupIconBg = 0xFF3D171E;
+            popupIconText = 0xFFFFD98A;
+            popupSub = 0xFFFFD98A;
+            hudBg = 0xF2260C10;
+            hudStroke = 0x66FFC857;
+            hudTitle = 0xFFC9A38F;
+            hudValue = 0xFFFFF3E0;
+            hudTrack = 0x40FFD9A0;
+
+            dialogTop = 0xFF3A1218;
+            dialogBottom = 0xFF240A0E;
+            dialogStroke = 0x59FFD9A0;
+            dialogRowBg = 0xFF2E0F14;
+            dialogRowStroke = 0x1FFFD9A0;
+            dialogRowSelBg = 0xFF4E1A22;
+            dialogRowSelStroke = 0x80FFC857;
+            dialogInputBg = 0xFF230B0F;
+            dialogInputStroke = 0x40FFD9A0;
+            dialogButtonBg = 0xFF3A151C;
+            dialogButtonStroke = 0x1FFFD9A0;
+            dialogPrimaryFocus = 0xFFFFD983;
+            dialogPrimaryFocusStroke = 0xFFFFF0C2;
         } else {
             backdrop = 0xFF000000;
             text = 0xFFFFFFFF;
@@ -196,6 +276,7 @@ final class PlayerPalette {
     static PlayerPalette resolve(Context c) {
         int mode = new PlaybackPrefs(c).getThemeMode();
         if (mode == PlaybackPrefs.THEME_LIGHT) return light();
+        if (mode == PlaybackPrefs.THEME_NEW_YEAR) return newYear();
         if (mode == PlaybackPrefs.THEME_DARK) return dark();
         int ui = c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return ui == Configuration.UI_MODE_NIGHT_YES ? dark() : light();
@@ -207,13 +288,18 @@ final class PlayerPalette {
     }
 
     private static synchronized PlayerPalette dark() {
-        if (DARK == null) DARK = new PlayerPalette(false);
+        if (DARK == null) DARK = new PlayerPalette(KIND_DARK);
         return DARK;
     }
 
     private static synchronized PlayerPalette light() {
-        if (LIGHT == null) LIGHT = new PlayerPalette(true);
+        if (LIGHT == null) LIGHT = new PlayerPalette(KIND_LIGHT);
         return LIGHT;
+    }
+
+    private static synchronized PlayerPalette newYear() {
+        if (NEW_YEAR == null) NEW_YEAR = new PlayerPalette(KIND_NEW_YEAR);
+        return NEW_YEAR;
     }
 
     // ================================================================ player drawables

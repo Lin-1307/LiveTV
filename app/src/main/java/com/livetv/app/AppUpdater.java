@@ -1,11 +1,14 @@
 package com.livetv.app;
 
+import android.app.ActivityManager;
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -23,6 +26,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -139,6 +143,7 @@ public final class AppUpdater {
             apkAssetName = "";
             apkSize = 0;
             progress = 0;
+            UpdateDownloadService.cancel(app);
         }
     }
 
@@ -273,6 +278,8 @@ public final class AppUpdater {
         state = STATE_DOWNLOADING;
         stateMessage = "正在下载 v" + ver + " 安装包…";
         notifyState();
+        // 前台服务 + CPU / WiFi 锁：息屏、锁屏或退到后台时下载继续进行
+        UpdateDownloadService.start(app, ver);
         io.execute(new Runnable() {
             @Override
             public void run() {
@@ -290,6 +297,7 @@ public final class AppUpdater {
                     public void run() {
                         if (token != opToken) return;
                         if (fOut == null) {
+                            UpdateDownloadService.cancel(app);
                             state = STATE_ERROR;
                             stateMessage = "下载失败：" + (fErr == null ? "网络错误" : fErr) + "，可再点检查更新重试";
                             notifyState();
@@ -298,14 +306,26 @@ public final class AppUpdater {
                         apkFile = fOut;
                         progress = 100;
                         state = STATE_DOWNLOADED;
-                        stateMessage = "v" + ver + " 已下载完成，正在打开安装器…";
+                        // 屏幕亮着且应用在前台：照旧自动拉起安装器；息屏 / 锁屏 / 后台：保留「点按安装」通知
+                        final boolean active = isUserActive(app);
+                        stateMessage = "v" + ver + (active
+                                ? " 已下载完成，正在打开安装器…"
+                                : " 已下载完成，点按通知栏即可安装");
                         notifyState();
-                        main.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (state == STATE_DOWNLOADED) installDownloaded();
-                            }
-                        }, 350L);
+                        if (active) {
+                            UpdateDownloadService.complete(app, ver, false);
+                            main.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (state == STATE_DOWNLOADED) {
+                                        if (isUserActive(app)) installDownloaded();
+                                        else UpdateDownloadService.complete(app, ver, true);
+                                    }
+                                }
+                            }, 350L);
+                        } else {
+                            UpdateDownloadService.complete(app, ver, true);
+                        }
                     }
                 });
             }
@@ -401,6 +421,7 @@ public final class AppUpdater {
                 if (token != opToken || state != STATE_DOWNLOADING) return;
                 progress = pct;
                 stateMessage = "正在下载 v" + ver + "  " + pct + "%";
+                UpdateDownloadService.progress(app, ver, pct);
                 notifyState();
             }
         });
@@ -408,9 +429,55 @@ public final class AppUpdater {
 
     // ================================================================ install
 
+    /** 用户此刻是否正看着应用（前台 + 亮屏 + 未锁屏）：只有这时下载完成才自动拉起安装器。 */
+    private static boolean isUserActive(Context c) {
+        try {
+            PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return false;
+            KeyguardManager km = (KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) return false;
+            ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                List<ActivityManager.RunningAppProcessInfo> ps = am.getRunningAppProcesses();
+                if (ps != null) {
+                    for (ActivityManager.RunningAppProcessInfo p : ps) {
+                        if (p != null && c.getPackageName().equals(p.processName)) {
+                            return p.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+                        }
+                    }
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 进程被系统回收后重新打开时，尝试从下载目录恢复已下载的安装包。 */
+    private File findDownloadedApk() {
+        try {
+            File[] fs = updateDir().listFiles();
+            if (fs == null) return null;
+            File best = null;
+            for (File f : fs) {
+                if (f == null || !f.isFile()) continue;
+                String n = f.getName().toLowerCase(Locale.ROOT);
+                if (!n.endsWith(".apk") || f.length() <= 0) continue;
+                if (best == null || f.lastModified() > best.lastModified()) best = f;
+            }
+            return best;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** 拉起系统安装器安装已下载的 APK；未授予「安装未知应用」时跳到授权页并返回 false。 */
     public boolean installDownloaded() {
         File f = apkFile;
+        if (f == null || !f.exists() || f.length() <= 0) {
+            f = findDownloadedApk();
+            if (f != null) apkFile = f;
+        }
         if (f == null || !f.exists() || f.length() <= 0) {
             state = STATE_ERROR;
             stateMessage = "安装包不存在，请重新检查更新";
@@ -444,6 +511,7 @@ public final class AppUpdater {
             i.setDataAndType(uri, "application/vnd.android.package-archive");
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             app.startActivity(i);
+            UpdateDownloadService.cancel(app);
             stateMessage = "已打开系统安装器，请按提示安装 v" + latestVersion;
             notifyState();
             return true;

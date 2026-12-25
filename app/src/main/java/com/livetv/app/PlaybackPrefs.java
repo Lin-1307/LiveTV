@@ -15,11 +15,12 @@ public class PlaybackPrefs {
     private static final String K_SPEED = "play_speed";
     private static final String K_THEME = "player_theme";
 
-    /** 播放器主题：跟随系统 / 深色（默认，保持原有观感）/ 浅色。 */
+    /** 应用主题：跟随系统 / 深色（默认，保持原有观感）/ 浅色 / 2027新年主题（红金节庆）。 */
     public static final int THEME_SYSTEM = 0;
     public static final int THEME_DARK = 1;
     public static final int THEME_LIGHT = 2;
-    public static final String[] THEME_LABELS = {"跟随系统", "深色", "浅色"};
+    public static final int THEME_NEW_YEAR = 3;
+    public static final String[] THEME_LABELS = {"跟随系统", "深色", "浅色", "2027新年"};
 
     /** 影视播放倍速档位（默认 1.0x 原速）。 */
     public static final float[] SPEED_VALUES = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
@@ -104,13 +105,13 @@ public class PlaybackPrefs {
         sp.edit().putFloat(K_SPEED, pick).apply();
     }
 
-    /** 播放器主题：0 跟随系统 / 1 深色（默认）/ 2 浅色。 */
+    /** 应用主题：0 跟随系统 / 1 深色 / 2 浅色 / 3 2027新年主题（默认）。 */
     public int getThemeMode() {
-        return clamp(sp.getInt(K_THEME, THEME_DARK), THEME_SYSTEM, THEME_LIGHT);
+        return clamp(sp.getInt(K_THEME, THEME_NEW_YEAR), THEME_SYSTEM, THEME_NEW_YEAR);
     }
 
     public void setThemeMode(int v) {
-        sp.edit().putInt(K_THEME, clamp(v, THEME_SYSTEM, THEME_LIGHT)).apply();
+        sp.edit().putInt(K_THEME, clamp(v, THEME_SYSTEM, THEME_NEW_YEAR)).apply();
     }
 
     /** Resize mode for androidx.media3.ui.AspectRatioFrameLayout. */

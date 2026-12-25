@@ -246,7 +246,7 @@ public class LiveTabView extends LinearLayout {
 
         // --- video region
         FrameLayout videoBox = new FrameLayout(c);
-        videoBox.setBackgroundColor(AppTheme.c(0xFF0C0D10));
+        videoBox.setBackgroundColor(0xFF000000);
         LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
         inner.addView(videoBox, vblp);
 

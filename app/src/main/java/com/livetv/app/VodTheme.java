@@ -51,12 +51,12 @@ final class VodTheme {
     static int WARN_BG = 0x2EFFB020, WARN_STROKE = 0x59FFB020;
     static int BAD_BG = 0x26FF5C5C, BAD_STROKE = 0x8CFF5C5C;
 
-    private static boolean lightMode = false;
+    private static int themeKind = AppTheme.KIND_DARK;
 
-    /** 按主题重写色板（深色恢复原始值，浅色换成白底深字 / 蓝强调配色）。 */
-    static void applyTheme(boolean light) {
-        lightMode = light;
-        if (light) {
+    /** 按主题重写色板（深色恢复原始值，浅色换白底深字 / 蓝强调，2027新年换酒红底 / 鎏金强调）。 */
+    static void applyTheme(int kind) {
+        themeKind = kind;
+        if (kind == AppTheme.KIND_LIGHT) {
             BG = 0xFFE9EEF5;
             GLOW = 0xFFD6E4F7;
             PANEL = 0xFFFFFFFF;
@@ -86,6 +86,37 @@ final class VodTheme {
             WARN_STROKE = 0x59D97706;
             BAD_BG = 0x26DC2626;
             BAD_STROKE = 0x8CDC2626;
+        } else if (kind == AppTheme.KIND_NEW_YEAR) {
+            // ---- 2027 新年主题：深酒红底 + 鎏金强调色，暖色文字
+            BG = 0xFF1A0709;
+            GLOW = 0xFF621F2A;
+            PANEL = 0xFF2A0D11;
+            PANEL2 = 0xFF3A141A;
+            TEXT = 0xFFFFF3E0;
+            MUTED = 0xFFC9A38F;
+            SOFT = 0xFFEBCDB6;
+            FAINT = 0xFFA87C66;
+            ACCENT = 0xFFFFC857;
+            ACCENT_BRIGHT = 0xFFFFE08A;
+            ACCENT_RING = 0xFFFFE9B0;
+            ACCENT_DARK = 0xFF2A0D11;
+            OK = 0xFF3DDC97;
+            WARN = 0xFFFFB020;
+            BAD = 0xFFFF5C5C;
+            UNKNOWN = 0xFFC29A82;
+            KEY_BG = 0xFF3A151C;
+            KEY_BORDER = 0xFF8A5A2B;
+            KEY_TEXT = 0xFFEBCDB6;
+            BORDER = 0x33FFD9A0;
+            BORDER_SOFT = 0x1FFFD9A0;
+            ACCENT_SOFT = 0x66FFC857;
+            DIVIDER = 0x24FFD9A0;
+            OK_BG = 0x2E3DDC97;
+            OK_STROKE = 0x593DDC97;
+            WARN_BG = 0x2EFFB020;
+            WARN_STROKE = 0x59FFB020;
+            BAD_BG = 0x26FF5C5C;
+            BAD_STROKE = 0x8CFF5C5C;
         } else {
             BG = 0xFF0B0E14;
             GLOW = 0xFF16233A;
@@ -195,8 +226,12 @@ final class VodTheme {
     }
 
     static GradientDrawable posterGradient(float radiusDp, Context c) {
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                lightMode ? new int[]{0xFFE2E8F0, 0xFFCBD5E1} : new int[]{0xFF1D2A3D, 0xFF101722});
+        int[] colors = themeKind == AppTheme.KIND_LIGHT
+                ? new int[]{0xFFE2E8F0, 0xFFCBD5E1}
+                : themeKind == AppTheme.KIND_NEW_YEAR
+                ? new int[]{0xFF5A1F27, 0xFF2A0D11}
+                : new int[]{0xFF1D2A3D, 0xFF101722};
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
         d.setShape(GradientDrawable.RECTANGLE);
         d.setCornerRadius(Ui.dpf(c, radiusDp));
         return d;
@@ -204,7 +239,7 @@ final class VodTheme {
 
     /** Poster bottom preset title scrim: dark theme black scrim, light theme white scrim (dark title text). */
     static GradientDrawable metaGradient() {
-        if (lightMode) {
+        if (themeKind == AppTheme.KIND_LIGHT) {
             return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{0x00FFFFFF, 0xD9FFFFFF, 0xF7FFFFFF});
         }

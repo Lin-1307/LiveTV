@@ -1,7 +1,13 @@
 package com.livetv.app;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.DialogInterface;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -13,6 +19,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 
 /** 设置 tab: working playback options, source refresh, restore defaults and about. */
 public class SettingsTabView extends ScrollView {
@@ -53,10 +61,22 @@ public class SettingsTabView extends ScrollView {
     private SettingRow updateRow;
     private SettingRow firstRow;
     private AppUpdater updater;
+    /** 更新内容对话框是否正在展示（避免自动弹窗与手动点击重复弹出）。 */
+    private boolean updateDialogVisible = false;
+    /** 本轮检查已经自动弹过更新内容对话框的版本号；重新检查或手动点击时清空。 */
+    private String autoPromptedVersion = "";
     private final AppUpdater.Listener updateListener = new AppUpdater.Listener() {
         @Override
         public void onUpdateState(int state, String message) {
             refreshUpdateRow();
+            // 检查更新完成后若发现新版本：直接弹出更新内容，无需再点一次「检查更新」
+            if (state == AppUpdater.STATE_AVAILABLE && updater != null && isShown()) {
+                String ver = updater.getLatestVersion();
+                if (!ver.isEmpty() && !ver.equals(autoPromptedVersion)) {
+                    autoPromptedVersion = ver;
+                    showUpdateDialog();
+                }
+            }
         }
     };
     private LinearLayout rootView;
@@ -99,8 +119,8 @@ public class SettingsTabView extends ScrollView {
         aspectRow = addRow(playCard, IconView.ASPECT, "画面比例", "调整直播画面的显示比例与缩放方式 · 按 OK 选择");
         decoderRow = addRow(playCard, IconView.DECODER, "解码方式", "自动优先硬解；兼容模式优先软解 · 按 OK 选择");
         bufferRow = addRow(playCard, IconView.BUFFER, "缓冲策略", "快速起播 / 标准 / 流畅优先（抗卡顿）· 按 OK 选择");
-        failoverRow = addRow(playCard, IconView.FALLBACK, "自动切换备用线路", "播放失败时自动尝试下一条已验证线路 · 按 OK 选择");
-        themeRow = addRow(playCard, IconView.THEME, "应用主题", "跟随系统、深色或浅色 · 全局生效（首页、影视、直播、设置、弹窗与播放器）· 按 OK 选择");
+        failoverRow = addRow(playCard, IconView.FAILOVER, "自动切换备用线路", "播放失败时自动尝试下一条已验证线路 · 按 OK 选择");
+        themeRow = addRow(playCard, IconView.THEME, "应用主题", "跟随系统、深色、浅色或 2027新年主题 · 全局生效（首页、影视、直播、设置、弹窗与播放器）· 按 OK 选择");
         firstRow = aspectRow;
 
         // 点击 / OK 弹出选项框选择；← → 仍保留快速切换
@@ -201,7 +221,7 @@ public class SettingsTabView extends ScrollView {
 
         // ---------------- 直播源
         LinearLayout sourceCard = addSection(root, "直播源");
-        infoRow = addInfoRow(sourceCard, IconView.INFO, "当前直播源", "内置验证源 · 版本 1.0.0");
+        infoRow = addInfoRow(sourceCard, IconView.LIVE_SOURCE, "当前直播源", "内置验证源 · 版本 1.0.0");
         refreshRow = addRow(sourceCard, IconView.REFRESH, "刷新直播源", "重新载入内置频道与已验证线路");
         refreshRow.setValue("重新载入", false);
         refreshRow.setOnClick(new Runnable() {
@@ -213,8 +233,8 @@ public class SettingsTabView extends ScrollView {
 
         // ---------------- 影视点播
         LinearLayout vodCard = addSection(root, "影视点播");
-        vodInfoRow = addInfoRow(vodCard, IconView.FILM, "影视采集源", "MacCMS JSON 采集源，可用于电影 / 剧集点播");
-        vodRefreshRow = addRow(vodCard, IconView.REFRESH, "刷新影视配置", "从 GitHub 影视配置同步可用采集源（需联网）");
+        vodInfoRow = addInfoRow(vodCard, IconView.VOD_SOURCE, "影视采集源", "MacCMS JSON 采集源，可用于电影 / 剧集点播");
+        vodRefreshRow = addRow(vodCard, IconView.REFRESH_VOD, "刷新影视配置", "从 GitHub 影视配置同步可用采集源（需联网）");
         vodRefreshRow.setValue("刷新", false);
         vodRefreshRow.setOnClick(new Runnable() {
             @Override
@@ -225,7 +245,7 @@ public class SettingsTabView extends ScrollView {
 
         // ---------------- 软件更新（GitHub Releases，发布仓库固定为 Lin-1307/LiveTV）
         LinearLayout updateCard = addSection(root, "软件更新");
-        updateRow = addRow(updateCard, IconView.REFRESH, "检查更新",
+        updateRow = addRow(updateCard, IconView.UPDATE, "检查更新",
                 "从 GitHub 发布仓库 " + AppUpdater.REPO + " 的 Releases 检查新版本并下载 APK 安装（当前 v" + appVersion() + "）");
         updateRow.setOnClick(new Runnable() {
             @Override
@@ -248,7 +268,7 @@ public class SettingsTabView extends ScrollView {
             }
         });
 
-        aboutRow = addRow(otherCard, IconView.LIST, "关于云视界", "版本 " + appVersion() + " · 直播与影视点播");
+        aboutRow = addRow(otherCard, IconView.ABOUT, "关于云视界", "版本 " + appVersion() + " · 直播与影视点播");
         aboutRow.setValue("查看", false);
         aboutRow.setOnClick(new Runnable() {
             @Override
@@ -285,9 +305,9 @@ public class SettingsTabView extends ScrollView {
         }
         for (int i = 0; i < rowViews.size(); i++) {
             SettingRow r = rowViews.get(i);
-            r.setPadding(Ui.dp(c, compact ? 8 : 14), Ui.dp(c, compact ? 8 : 11),
-                    Ui.dp(c, compact ? 8 : 14), Ui.dp(c, compact ? 8 : 11));
-            r.setMinimumHeight(Ui.dp(c, compact ? 58 : 66));
+            r.setPadding(Ui.dp(c, compact ? 8 : 14), Ui.dp(c, compact ? 8 : 12),
+                    Ui.dp(c, compact ? 8 : 14), Ui.dp(c, compact ? 8 : 12));
+            r.setMinimumHeight(Ui.dp(c, compact ? 58 : 74));
         }
     }
 
@@ -447,7 +467,7 @@ public class SettingsTabView extends ScrollView {
         refreshRows();
     }
 
-    /** 点击 / OK：弹出应用主题单选题（跟随系统 / 深色 / 浅色），切换后整个应用立即换肤；← → 仍可快速切换。 */
+    /** 点击 / OK：弹出应用主题单选题（跟随系统 / 深色 / 浅色 / 2027新年），切换后整个应用立即换肤；← → 仍可快速切换。 */
     private void showThemePicker() {
         final String[] labels = PlaybackPrefs.THEME_LABELS;
         AppDialog.singleChoice(getContext(), "应用主题", labels, prefs.getThemeMode(), new AppDialog.OnChoice() {
@@ -561,20 +581,7 @@ public class SettingsTabView extends ScrollView {
             return;
         }
         if (st == AppUpdater.STATE_AVAILABLE) {
-            String notes = updater.getReleaseNotes();
-            if (notes == null || notes.trim().isEmpty()) notes = "GitHub 已发布新版本，建议更新体验最新修复。";
-            if (notes.length() > 600) notes = notes.substring(0, 600) + "…";
-            String msg = "最新版本：v" + updater.getLatestVersion() + "（当前 v" + appVersion() + "）"
-                    + (updater.getApkSizeText().isEmpty() ? "" : "\n安装包大小：" + updater.getApkSizeText())
-                    + "\n\n更新内容：\n" + notes
-                    + "\n\n下载完成后会自动拉起系统安装器，请按提示允许安装。";
-            AppDialog.message(getContext(), "发现新版本 v" + updater.getLatestVersion(), msg, "下载并安装", new Runnable() {
-                @Override
-                public void run() {
-                    updater.download();
-                    refreshUpdateRow();
-                }
-            });
+            showUpdateDialog();
             return;
         }
         if (st == AppUpdater.STATE_DOWNLOADED) {
@@ -585,7 +592,80 @@ public class SettingsTabView extends ScrollView {
         doCheckUpdate();
     }
 
+    /** 弹出「发现新版本」对话框，完整展示本次更新内容（GitHub Release 说明，已去掉 Markdown 符号）。 */
+    private void showUpdateDialog() {
+        if (updater == null || updateDialogVisible) return;
+        Context c = getContext();
+        if (c == null) return;
+        final String ver = updater.getLatestVersion();
+        String notes = prettyReleaseNotes(updater.getReleaseNotes());
+        if (notes.isEmpty()) notes = "GitHub 已发布新版本，建议更新体验最新修复。";
+        if (notes.length() > 2400) notes = notes.substring(0, 2400) + "…";
+        String msg = "最新版本：v" + ver + "（当前 v" + appVersion() + "）"
+                + (updater.getApkSizeText().isEmpty() ? "" : " · 安装包 " + updater.getApkSizeText())
+                + "\n\n更新内容\n" + notes
+                + "\n\n下载过程中支持息屏 / 退到后台继续下载：亮屏在前台时完成后自动拉起安装器，息屏或后台完成后点按通知即可安装。";
+        updateDialogVisible = true;
+        try {
+            AppDialog d = AppDialog.message(c, "发现新版本 v" + ver, msg, "下载并安装", new Runnable() {
+                @Override
+                public void run() {
+                    requestNotificationPermissionForUpdate();
+                    updater.download();
+                    refreshUpdateRow();
+                }
+            });
+            d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                @Override
+                public void onDismiss(DialogInterface dialog) {
+                    updateDialogVisible = false;
+                }
+            });
+        } catch (Throwable t) {
+            updateDialogVisible = false;
+        }
+    }
+
+    /** 把 GitHub Release 的 Markdown 正文整理成适合应用内阅读的纯文本（保留段落与条目标题）。 */
+    private static String prettyReleaseNotes(String raw) {
+        if (raw == null) return "";
+        String s = raw.replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (s.isEmpty()) return "";
+        // 「文件校验」是给下载页核对用的，应用内不展示
+        int cut = s.indexOf("文件校验");
+        if (cut > 60) s = s.substring(0, cut).trim();
+        // 图片 / 链接 / 标题 / 列表 / 引用 / 强调符号
+        s = s.replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "");
+        s = s.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
+        s = s.replaceAll("(?m)^\\s{0,3}#{1,6}\\s*", "");
+        s = s.replaceAll("(?m)^\\s*[-*+]\\s+", "• ");
+        s = s.replaceAll("(?m)^\\s*>\\s?", "");
+        s = s.replace("**", "").replace("__", "").replace("`", "");
+        s = s.replaceAll("[ \\t]+\\n", "\n");
+        s = s.replaceAll("\\n{3,}", "\n\n");
+        // 去掉文末遗留的空标题 / 分隔线
+        s = s.replaceAll("(?m)^\\s*[-*_]{3,}\\s*$", "");
+        return s.trim();
+    }
+
+    /** Android 13+ 下载更新前申请通知权限：进度通知与「点按安装」通知需要它。拒绝也不影响下载。 */
+    private void requestNotificationPermissionForUpdate() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            Context c = getContext();
+            while (c instanceof ContextWrapper && !(c instanceof Activity)) {
+                Context base = ((ContextWrapper) c).getBaseContext();
+                if (base == null || base == c) break;
+                c = base;
+            }
+            if (!(c instanceof Activity)) return;
+            if (ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+            ActivityCompat.requestPermissions((Activity) c, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 0x5754);
+        } catch (Throwable ignored) {}
+    }
+
     private void doCheckUpdate() {
+        autoPromptedVersion = "";
         updater.check(appVersion());
         refreshUpdateRow();
         Ui.toast(getContext(), "正在从 " + AppUpdater.REPO + " 检查最新版本…");
@@ -633,11 +713,13 @@ public class SettingsTabView extends ScrollView {
 
         SettingRow(Context c, int icon, String title, String sub, boolean focusable) {
             super(c);
+            boolean compact = Ui.isCompact(c);
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
             setBackground(Ui.rowBg(c));
-            setPadding(Ui.dp(c, 14), Ui.dp(c, 11), Ui.dp(c, 14), Ui.dp(c, 11));
-            setMinimumHeight(Ui.dp(c, 66));
+            setPadding(Ui.dp(c, compact ? 14 : 14), Ui.dp(c, compact ? 11 : 12),
+                    Ui.dp(c, compact ? 14 : 14), Ui.dp(c, compact ? 11 : 12));
+            setMinimumHeight(Ui.dp(c, compact ? 66 : 74));
             setFocusable(focusable);
             setClickable(focusable);
             setFocusableInTouchMode(false);
@@ -647,20 +729,20 @@ public class SettingsTabView extends ScrollView {
             tile.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 10, c));
             IconView iv = new IconView(c, icon);
             iv.setColor(AppTheme.c(0xFF8BB0E5));
-            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(Ui.dp(c, 20), Ui.dp(c, 20), Gravity.CENTER);
+            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(Ui.dp(c, compact ? 20 : 22), Ui.dp(c, compact ? 20 : 22), Gravity.CENTER);
             tile.addView(iv, ilp);
-            addView(tile, new LayoutParams(Ui.dp(c, 38), Ui.dp(c, 38)));
+            addView(tile, new LayoutParams(Ui.dp(c, compact ? 38 : 42), Ui.dp(c, compact ? 38 : 42)));
 
             LinearLayout col = new LinearLayout(c);
             col.setOrientation(VERTICAL);
             LayoutParams clp = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-            clp.leftMargin = Ui.dp(c, 13);
+            clp.leftMargin = Ui.dp(c, compact ? 13 : 15);
             addView(col, clp);
 
-            TextView titleView = Ui.tv(c, title, 15.5f, AppTheme.c(0xFFEEF3F9), 500);
+            TextView titleView = Ui.tv(c, title, compact ? 15.5f : 16.5f, AppTheme.c(0xFFEEF3F9), 500);
             col.addView(titleView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-            TextView subView = Ui.tv(c, sub, 12.5f, AppTheme.c(0xFF7F92AA), 400);
+            TextView subView = Ui.tv(c, sub, compact ? 12.5f : 13.5f, AppTheme.c(0xFF7F92AA), 400);
             this.subView = subView;
             LayoutParams slp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             slp.topMargin = Ui.dp(c, 3);
@@ -668,21 +750,22 @@ public class SettingsTabView extends ScrollView {
 
             valueView = new TextView(c);
             valueView.setTypeface(Ui.font(c, 500));
-            valueView.setTextSize(13f);
+            valueView.setTextSize(compact ? 13f : 14f);
             valueView.setIncludeFontPadding(false);
             valueView.setSingleLine(true);
             valueView.setGravity(Gravity.CENTER);
-            valueView.setPadding(Ui.dp(c, 13), Ui.dp(c, 7), Ui.dp(c, 13), Ui.dp(c, 7));
+            valueView.setPadding(Ui.dp(c, compact ? 13 : 14), Ui.dp(c, compact ? 7 : 8),
+                    Ui.dp(c, compact ? 13 : 14), Ui.dp(c, compact ? 7 : 8));
             LayoutParams vlp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-            vlp.leftMargin = Ui.dp(c, 12);
+            vlp.leftMargin = Ui.dp(c, compact ? 12 : 14);
             addView(valueView, vlp);
             valueViews.add(valueView);
             rowViews.add(this);
 
             if (focusable) {
-                TextView chevron = Ui.tv(c, "›", 20f, AppTheme.c(0xFF657B93), 400);
+                TextView chevron = Ui.tv(c, "›", compact ? 20f : 22f, AppTheme.c(0xFF657B93), 400);
                 LayoutParams chlp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-                chlp.leftMargin = Ui.dp(c, 8);
+                chlp.leftMargin = Ui.dp(c, compact ? 8 : 10);
                 addView(chevron, chlp);
                 setOnClickListener(new OnClickListener() {
                     @Override
@@ -710,16 +793,17 @@ public class SettingsTabView extends ScrollView {
         }
 
         void setValue(String text, boolean highlight) {
+            boolean compact = Ui.isCompact(getContext());
             valueView.setText(text);
             if (!isFocusable()) {
                 valueView.setBackground(null);
                 valueView.setPadding(0, 0, 0, 0);
                 valueView.setTextColor(AppTheme.c(0xFF7F92AA));
-                valueView.setTextSize(12.5f);
+                valueView.setTextSize(compact ? 12.5f : 13.5f);
             } else {
                 valueView.setBackground(Ui.round(AppTheme.c(0xFF1E2530), 16, getContext()));
                 valueView.setTextColor(highlight ? AppTheme.c(0xFF8BB0E5) : AppTheme.c(0xFF9AA9BC));
-                valueView.setTextSize(13f);
+                valueView.setTextSize(compact ? 13f : 14f);
             }
         }
 
