@@ -224,7 +224,7 @@ public class VodTabView extends FrameLayout {
     private boolean pendingFocusGrid = false;
     /** 最近一次聚焦在列表卡片上的适配器下标；焦点离开列表时清空。 */
     private int lastGridFocusPos = -1;
-    /** 主动把焦点交给顶部状态栏（返回键 / 直播退出 / 焦点兜底）期间为 true。 */
+    /** 主动把焦点交给顶部状态栏（直播退出 / 焦点兜底）期间为 true。 */
     private boolean headerFocusRequested = false;
     /** 正在把被 RecyclerView 布局误清掉的列表焦点还回去。 */
     private boolean restoringGridFocus = false;
@@ -1598,11 +1598,20 @@ public class VodTabView extends FrameLayout {
         return true;
     }
 
-    /** 恢复到返回栈记录的上一个标签 / 分类，并把焦点落回对应的标签按钮或内容区。 */
+    /**
+     * 恢复到返回栈记录的上一个栏目 / 分类，并把焦点落在该栏目的标签胶囊上
+     * （与栏目内按返回先回到本栏目标签的规则保持一致）。
+     */
     private void restoreNavLoc(NavLoc loc) {
         if (LOC_SETTINGS.equals(loc.mode)) {
             if (detailVisible) showBrowse();
             enterSettings();
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    focusSelectedNavPill();
+                }
+            });
             return;
         }
         if (LOC_LIVE.equals(loc.mode)) {
@@ -1619,7 +1628,7 @@ public class VodTabView extends FrameLayout {
             main.post(new Runnable() {
                 @Override
                 public void run() {
-                    focusFirstMineAction();
+                    focusSelectedNavPill();
                 }
             });
             return;
@@ -1627,7 +1636,8 @@ public class VodTabView extends FrameLayout {
         if (LOC_HISTORY.equals(loc.mode)) {
             if (liveMode) exitLive();
             if (settingsMode) exitSettings(true);
-            showHistory();
+            // 恢复到历史栏目：焦点落在「历史」标签胶囊上
+            showHistory(true);
             return;
         }
         // ---- 影视分类（推荐 / 电影 / 电视剧 / 综艺 ...）
@@ -1658,10 +1668,9 @@ public class VodTabView extends FrameLayout {
 
     /**
      * BACK handling. 影视详情 → 关闭详情回到打开它的卡片。
-     * 电视端（非 compact）所有标签遵循「从哪来到哪去」：内容区按返回先回到当前页顶部状态栏
-     * （当前源 / 搜索），再按返回回到上一个标签 / 分类；没有上一处时返回 false 由宿主退出应用。
-     * 设置页按返回直接回到栏目菜单（焦点落在选中的栏目标签上）。
-     * 手机端（compact）保持原有返回逻辑。
+     * 电视端（非 compact）：在某个栏目里按返回，先回到该栏目的标签胶囊（停留在当前栏目，焦点落在
+     * 该栏目标签上）；焦点已在栏目胶囊行时再按返回，才回到上一个栏目 / 分类；没有上一处时返回
+     * false 由宿主退出应用（设置 / 历史 / 我的源没有上一处时回到默认栏目）。手机端保持原有返回逻辑。
      */
     public boolean handleBack() {
         if (detailVisible) {
@@ -1669,40 +1678,29 @@ public class VodTabView extends FrameLayout {
             return true;
         }
         if (!Ui.isCompact(getContext())) {
+            // 内容区 / 直播页 / 设置页 / 顶部状态栏：按返回先回到当前栏目的标签胶囊
+            View f = findFocus();
+            if (!isDescendant(navRow, f)) {
+                if (focusSelectedNavPill()) return true;
+            }
+            // 已在栏目胶囊行：回到上一个栏目 / 分类
+            if (popNavToPrevious()) return true;
             if (settingsMode) {
-                // 设置页按返回：回到栏目菜单（焦点落在选中的栏目标签上）；
-                // 有上一处时同时恢复上一处页面，随后把焦点交还栏目菜单
-                if (popNavToPrevious()) {
-                    main.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            focusSelectedNavPill();
-                        }
-                    });
-                    return true;
-                }
                 exitSettings(true);
                 focusSelectedNavPill();
                 return true;
             }
             if (mineMode) {
-                if (popNavToPrevious()) return true;
                 leaveMine();
                 focusSelectedNavPill();
                 return true;
             }
             if (historyMode) {
-                if (popNavToPrevious()) return true;
                 leaveHistory();
                 focusSelectedNavPill();
                 return true;
             }
-            // 影视浏览 / 直播：先从内容区或标签行回到顶部状态栏，再返回上一处
-            if (!isHeaderBarFocused()) {
-                focusHeaderBar();
-                return true;
-            }
-            return popNavToPrevious();
+            return false;
         }
         // ---- 手机端（compact）原有逻辑
         if (liveMode) return false;
@@ -2040,6 +2038,11 @@ public class VodTabView extends FrameLayout {
 
     /** 历史标签页：仅在此时展示观看历史 / 继续观看卡片；推荐与分类网格不再混入。 */
     private void showHistory() {
+        showHistory(false);
+    }
+
+    /** @param focusPill true 时焦点落在「历史」标签胶囊（返回恢复时）；否则落在首张历史卡片。 */
+    private void showHistory(final boolean focusPill) {
         if (mineMode) {
             mineMode = false;
             sourcesView.setVisibility(View.GONE);
@@ -2055,6 +2058,10 @@ public class VodTabView extends FrameLayout {
             @Override
             public void run() {
                 if (!historyMode || liveMode || settingsMode || mineMode) return;
+                if (focusPill) {
+                    focusSelectedNavPill();
+                    return;
+                }
                 if (!focusFirstContentCard()) focusSelectedNavPill();
             }
         });
@@ -2228,11 +2235,6 @@ public class VodTabView extends FrameLayout {
         }
     }
 
-    private boolean isHeaderBarFocused() {
-        View f = findFocus();
-        return f != null && (f == sourceChip || f == searchChip);
-    }
-
     /**
      * Scrolls the pill nav so the focused pill is fully visible. Never use
      * HorizontalScrollView.requestChildFocus here: its child is navRow, so passing a pill would
@@ -2314,7 +2316,8 @@ public class VodTabView extends FrameLayout {
 
     private void focusContentFromNav() {
         if (liveMode) {
-            if (liveTab != null) liveTab.focusDefault();
+            // 直播：栏目胶囊按 ↓ 先到「筛选」按钮，再由筛选按 ↓ 到首个节目
+            if (liveTab != null) liveTab.focusFilter();
             return;
         }
         if (settingsMode) {
@@ -4228,9 +4231,9 @@ public class VodTabView extends FrameLayout {
                 boolean onChip = f == sourceChip || f == searchChip;
                 if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
                     if (onChip) {
-                        // 直播界面：状态栏按下键 → 筛选按钮 → 第一个节目；其余界面 → 当前选中的标签按钮
-                        if (liveMode && liveTab != null) liveTab.focusFilter();
-                        else focusSelectedNavPill();
+                        // 状态栏按下键：先到栏目胶囊行；直播界面同样先到「直播」胶囊，
+                        // 再由胶囊按 ↓ 到「筛选」，筛选按 ↓ 到首个节目
+                        focusSelectedNavPill();
                         return true;
                     }
                     if (isDescendant(navRow, f)) {
