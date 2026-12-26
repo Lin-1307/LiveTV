@@ -16,7 +16,7 @@ import java.util.Random;
  * 2027 新年主题背景装饰层（始终位于内容下方，不拦截焦点 / 触摸）：
  * <ul>
  *   <li>海报风格的金色大字「2027」与毛笔书法体「新年快乐」（鎏金渐变 + 深红投影，倾斜排版，不使用方框徽章）；</li>
- *   <li>逐帧轻量动画：六角雪花、细雪与闪烁的金色星点。</li>
+ *   <li>逐帧轻量动画：对称六角雪花与细雪。</li>
  * </ul>
  * 其他主题下不会创建本视图。手机（compact）与电视横屏各自计算版面位置。
  */
@@ -24,7 +24,6 @@ class SnowfallView extends View {
 
     private static final int FLAKE_COUNT = 26;
     private static final int DOT_COUNT = 20;
-    private static final int SPARK_COUNT = 10;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -42,16 +41,10 @@ class SnowfallView extends View {
     private final float[] dotSpeed = new float[DOT_COUNT];
     private final float[] dotAlpha = new float[DOT_COUNT];
 
-    private final float[] sparkX = new float[SPARK_COUNT];
-    private final float[] sparkY = new float[SPARK_COUNT];
-    private final float[] sparkPhase = new float[SPARK_COUNT];
-    private final float[] sparkSpeed = new float[SPARK_COUNT];
-    private final float[] sparkSizeDp = new float[SPARK_COUNT];
-
-    private final float[] lineX = new float[9];
-    private final float[] lineY = new float[9];
-    private final float[] lineX2 = new float[9];
-    private final float[] lineY2 = new float[9];
+    private final float[] lineX = new float[15];
+    private final float[] lineY = new float[15];
+    private final float[] lineX2 = new float[15];
+    private final float[] lineY2 = new float[15];
 
     // ---- poster geometry (px, recomputed on size change)
     private boolean compact;
@@ -102,13 +95,6 @@ class SnowfallView extends View {
             dotY[i] = r.nextFloat();
             dotSpeed[i] = 0.02f + r.nextFloat() * 0.035f;
             dotAlpha[i] = 60 + r.nextInt(70);
-        }
-        for (int i = 0; i < SPARK_COUNT; i++) {
-            sparkX[i] = r.nextFloat();
-            sparkY[i] = r.nextFloat();
-            sparkPhase[i] = r.nextFloat() * 6.2831853f;
-            sparkSpeed[i] = 0.014f + r.nextFloat() * 0.020f;
-            sparkSizeDp[i] = 2.6f + r.nextFloat() * 2.2f;
         }
     }
 
@@ -214,22 +200,7 @@ class SnowfallView extends View {
             canvas.drawCircle(x, (y - 0.03f) * h, dotR, paint);
         }
 
-        // 闪烁的金色星点
-        for (int i = 0; i < SPARK_COUNT; i++) {
-            float y = (sparkY[i] + t * sparkSpeed[i]) % 1.06f - 0.02f;
-            float x = (sparkX[i] + (float) Math.sin(t * 0.5f + i * 1.7f) * 0.02f) * w;
-            float twinkle = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(t * 1.6f + sparkPhase[i]));
-            int a = (int) (200f * twinkle);
-            float r = Ui.dpf(c, sparkSizeDp[i]);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(Math.max(1.2f, r * 0.34f));
-            paint.setColor(Color.argb(a, 255, 226, 148));
-            canvas.drawLine(x - r, y * h, x + r, y * h, paint);
-            canvas.drawLine(x, y * h - r, x, y * h + r, paint);
-        }
-
-        // ---- 六角雪花：3 条主轴 + 每轴两对分枝
+        // ---- 对称六角雪花：3 条主轴 + 每个轴两端各一对分枝（共 15 条线）
         paint.setStyle(Paint.Style.STROKE);
         for (int i = 0; i < FLAKE_COUNT; i++) {
             float yNorm = (baseY[i] + t * speed[i]) % 1.08f - 0.04f;
@@ -242,7 +213,7 @@ class SnowfallView extends View {
             buildFlake(cx, cy, rad, rot);
             paint.setStrokeWidth(sw);
             paint.setColor(col);
-            for (int k = 0; k < 9; k++) {
+            for (int k = 0; k < 15; k++) {
                 canvas.drawLine(lineX[k], lineY[k], lineX2[k], lineY2[k], paint);
             }
             paint.setStyle(Paint.Style.FILL);
@@ -343,17 +314,22 @@ class SnowfallView extends View {
             double a = rot + axis * Math.PI / 3.0;
             float dx = (float) Math.cos(a);
             float dy = (float) Math.sin(a);
-            float bx = cx + dx * rad * 0.62f;
-            float by = cy + dy * rad * 0.62f;
-            float len = rad * 0.34f;
-            for (int sgn = -1; sgn <= 1; sgn += 2) {
-                double ba = a + sgn * Math.PI / 3.0;
-                // 分枝朝雪花中心方向略微偏转，形成经典的六角冰晶
-                lineX[idx] = bx;
-                lineY[idx] = by;
-                lineX2[idx] = bx + (float) Math.cos(ba) * len * 0.82f + dx * len * 0.28f;
-                lineY2[idx] = by + (float) Math.sin(ba) * len * 0.82f + dy * len * 0.28f;
-                idx++;
+            float len = rad * 0.36f;
+            // 每个轴的两端都画分枝，保证雪花中心对称：
+            // 分枝相对「该端朝外的方向」各偏转 ±60°（远端与近端的外向角相差 180°），
+            // 这样两端的分枝都朝外张开，而不是一端朝外、一端横着/朝内。
+            for (int end = -1; end <= 1; end += 2) {
+                double outA = a + (end > 0 ? 0.0 : Math.PI);
+                float bx = cx + dx * rad * 0.58f * end;
+                float by = cy + dy * rad * 0.58f * end;
+                for (int sgn = -1; sgn <= 1; sgn += 2) {
+                    double ba = outA + sgn * Math.PI / 3.0;
+                    lineX[idx] = bx;
+                    lineY[idx] = by;
+                    lineX2[idx] = bx + (float) Math.cos(ba) * len;
+                    lineY2[idx] = by + (float) Math.sin(ba) * len;
+                    idx++;
+                }
             }
         }
     }

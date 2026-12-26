@@ -15,7 +15,9 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
@@ -177,6 +179,30 @@ public class VodTabView extends FrameLayout {
 
     private LinearLayout footerBar;
     private TextView footerHealth;
+
+    // 手机端下拉刷新（仅在当前栏目内容区顶部向下拖动时触发；电视遥控端仍为再次点击已选中的栏目刷新）
+    private LinearLayout pullRefView;
+    private ProgressBar pullRefProgress;
+    private TextView pullRefText;
+    private boolean pullRefreshing = false;
+    private boolean pullAwaitingLoad = false;
+    private boolean pullDragging = false;
+    private boolean pullTouchActive = false;
+    private int pullPointerId = -1;
+    private float pullDownX = 0f, pullDownY = 0f, pullDistance = 0f;
+    private int pullTouchSlop = 0;
+    private final Runnable pullTimeoutTask = new Runnable() {
+        @Override
+        public void run() {
+            finishPullRefresh(false);
+        }
+    };
+    private final Runnable pullHideTask = new Runnable() {
+        @Override
+        public void run() {
+            hidePullIndicator();
+        }
+    };
 
     private boolean clockTicking = false;
     private boolean showDead = true;
@@ -431,6 +457,7 @@ public class VodTabView extends FrameLayout {
             mainArea.addView(settings, new FrameLayout.LayoutParams(
                     LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
+        if (pullRefView != null) mainArea.bringChildToFront(pullRefView);
     }
 
     /** Restores the 直播 menu on launch when it was the last mode; otherwise the 推荐 grid loads. */
@@ -713,6 +740,7 @@ public class VodTabView extends FrameLayout {
 
         buildStateBox(c);
         buildMineView(c);
+        buildPullRefreshView(c);
 
         // bottom footer bar (关键按键提示 + 线路体检) 已去除：页面内容铺满到底部手势条区域
         footerBar = null;
@@ -1297,6 +1325,253 @@ public class VodTabView extends FrameLayout {
             TextView b = mineActions.get(i);
             b.setPadding(bp, bv, bp, bv);
         }
+    }
+
+    // ================================================================ pull-to-refresh (phone)
+
+    /**
+     * 栏目胶囊下的下拉刷新指示条：仅手机端使用，悬浮在当前栏目内容（影视网格 / 历史 / 直播 / 我的源 / 设置）顶部。
+     * 电视端没有触摸手势，仍保留「再次点击已选中的栏目胶囊刷新」。
+     */
+    private void buildPullRefreshView(Context c) {
+        pullRefView = new LinearLayout(c);
+        pullRefView.setOrientation(LinearLayout.HORIZONTAL);
+        pullRefView.setGravity(Gravity.CENTER_VERTICAL);
+        pullRefView.setPadding(Ui.dp(c, 12), Ui.dp(c, 6), Ui.dp(c, 16), Ui.dp(c, 6));
+        pullRefView.setBackground(Ui.roundStroke(AppTheme.c(0xF2141B2A), 22, AppTheme.c(0x33FFFFFF), 1f, c));
+        pullRefView.setClickable(false);
+        pullRefView.setFocusable(false);
+
+        pullRefProgress = new ProgressBar(c);
+        pullRefProgress.setIndeterminate(true);
+        pullRefProgress.setIndeterminateTintList(ColorStateList.valueOf(VodTheme.ACCENT));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(Ui.dp(c, 16), Ui.dp(c, 16));
+        plp.rightMargin = Ui.dp(c, 8);
+        pullRefView.addView(pullRefProgress, plp);
+
+        pullRefText = Ui.tv(c, "下拉刷新", 12f, AppTheme.c(0xFFE8EEF8), 600);
+        pullRefText.setIncludeFontPadding(false);
+        pullRefText.setSingleLine(true);
+        pullRefView.addView(pullRefText, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = Ui.dp(c, 8);
+        pullRefView.setLayoutParams(lp);
+        pullRefView.setTranslationY(pullHiddenY());
+        pullRefView.setVisibility(View.GONE);
+        mainArea.addView(pullRefView);
+    }
+
+    private float pullHiddenY() {
+        return -Ui.dp(getContext(), 72);
+    }
+
+    private int pullThreshold() {
+        return Ui.dp(getContext(), 64);
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent ev) {
+        if (!Ui.isCompact(getContext()) || detailVisible || pullRefView == null) {
+            return super.onInterceptTouchEvent(ev);
+        }
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                pullDragging = false;
+                pullTouchActive = false;
+                pullPointerId = -1;
+                pullDistance = 0f;
+                if (!pullRefreshing && !anyBusy() && canStartPullFrom(ev)) {
+                    pullTouchActive = true;
+                    pullPointerId = ev.getPointerId(0);
+                    pullDownX = ev.getX();
+                    pullDownY = ev.getY();
+                    if (pullTouchSlop <= 0) {
+                        pullTouchSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                    }
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (pullTouchActive && !pullDragging && !pullRefreshing) {
+                    int idx = ev.findPointerIndex(pullPointerId);
+                    if (idx < 0) {
+                        pullTouchActive = false;
+                        break;
+                    }
+                    float x = ev.getX(idx), y = ev.getY(idx);
+                    float dy = y - pullDownY, dx = x - pullDownX;
+                    if (dy > pullTouchSlop && dy > Math.abs(dx) * 1.4f) {
+                        pullDragging = true;
+                        beginPullDrag(y);
+                        return true;
+                    }
+                    // 向上滑（浏览下方内容）或明显横向滑动：本次手势不再作为下拉刷新
+                    if (dy < -pullTouchSlop || Math.abs(dx) > pullTouchSlop * 2) {
+                        pullTouchActive = false;
+                    }
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                pullTouchActive = false;
+                pullPointerId = -1;
+                break;
+        }
+        return super.onInterceptTouchEvent(ev);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        if (!pullDragging) return super.onTouchEvent(ev);
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_MOVE: {
+                int idx = ev.findPointerIndex(pullPointerId);
+                if (idx < 0) return true;
+                updatePullDrag(ev.getY(idx) - pullDownY);
+                return true;
+            }
+            case MotionEvent.ACTION_UP: {
+                float dist = pullDistance;
+                pullDragging = false;
+                pullTouchActive = false;
+                pullPointerId = -1;
+                if (dist >= pullThreshold()) startPullRefresh();
+                else hidePullIndicator();
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                pullDragging = false;
+                pullTouchActive = false;
+                pullPointerId = -1;
+                hidePullIndicator();
+                return true;
+        }
+        return true;
+    }
+
+    private boolean canStartPullFrom(MotionEvent ev) {
+        if (mainArea == null || browseView == null || browseView.getVisibility() != View.VISIBLE) return false;
+        int[] loc = new int[2];
+        mainArea.getLocationOnScreen(loc);
+        float x = ev.getRawX() - loc[0];
+        float y = ev.getRawY() - loc[1];
+        if (x < 0 || y < 0 || x > mainArea.getWidth() || y > mainArea.getHeight()) return false;
+        View target = findTouchTargetAt(mainArea, x, y);
+        for (View v = target; v != null && v != this; v = (v.getParent() instanceof View) ? (View) v.getParent() : null) {
+            if (v instanceof RecyclerView || v instanceof ScrollView || v instanceof NestedScrollView) {
+                if (v.canScrollVertically(-1)) return false;
+            }
+        }
+        return true;
+    }
+
+    private View findTouchTargetAt(ViewGroup parent, float x, float y) {
+        for (int i = parent.getChildCount() - 1; i >= 0; i--) {
+            View ch = parent.getChildAt(i);
+            if (ch.getVisibility() != View.VISIBLE || ch == pullRefView) continue;
+            float l = ch.getLeft() + ch.getTranslationX();
+            float t = ch.getTop() + ch.getTranslationY();
+            float r = l + ch.getWidth();
+            float b = t + ch.getHeight();
+            if (x < l || x > r || y < t || y > b) continue;
+            if (ch instanceof ViewGroup) {
+                View inner = findTouchTargetAt((ViewGroup) ch, x - l, y - t);
+                if (inner != null) return inner;
+            }
+            return ch;
+        }
+        return null;
+    }
+
+    private void beginPullDrag(float y) {
+        main.removeCallbacks(pullHideTask);
+        main.removeCallbacks(pullTimeoutTask);
+        pullRefView.animate().cancel();
+        pullRefView.setVisibility(View.VISIBLE);
+        pullRefView.setAlpha(1f);
+        pullRefView.setTranslationY(pullHiddenY());
+        pullRefProgress.setVisibility(View.GONE);
+        pullRefText.setText("下拉刷新");
+        updatePullDrag(y - pullDownY);
+    }
+
+    private void updatePullDrag(float dy) {
+        Context c = getContext();
+        float threshold = pullThreshold();
+        float raw = Math.max(0f, dy);
+        // 超过阈值后带阻尼，避免指示条被拖得过长
+        pullDistance = raw <= threshold ? raw : threshold + (raw - threshold) * 0.35f;
+        float max = Ui.dp(c, 80);
+        if (pullDistance > max) pullDistance = max;
+        boolean ready = pullDistance >= threshold;
+        pullRefText.setText(ready ? "松开刷新" : "下拉刷新");
+        pullRefProgress.setVisibility(View.GONE);
+        pullRefView.setVisibility(View.VISIBLE);
+        pullRefView.setAlpha(Math.min(1f, 0.25f + pullDistance / threshold * 0.75f));
+        pullRefView.setTranslationY(pullHiddenY() + Math.min(pullDistance, max));
+    }
+
+    private void startPullRefresh() {
+        pullRefreshing = true;
+        pullAwaitingLoad = false;
+        pullDragging = false;
+        pullTouchActive = false;
+        main.removeCallbacks(pullHideTask);
+        pullRefView.animate().cancel();
+        pullRefView.setVisibility(View.VISIBLE);
+        pullRefView.setAlpha(1f);
+        pullRefView.animate().translationY(0f).setDuration(120L).start();
+        pullRefProgress.setVisibility(View.VISIBLE);
+        pullRefText.setText("正在刷新…");
+        main.removeCallbacks(pullTimeoutTask);
+        main.postDelayed(pullTimeoutTask, 12000L);
+        performPullRefresh();
+    }
+
+    private void performPullRefresh() {
+        if (settingsMode) {
+            if (settingsTab != null) settingsTab.refreshRows();
+            finishPullRefresh(true);
+            return;
+        }
+        String id;
+        if (liveMode) id = NAV_LIVE;
+        else if (mineMode) id = NAV_MINE;
+        else if (historyMode) id = NAV_HISTORY;
+        else {
+            id = selectedClassId == null ? NAV_ALL : selectedClassId;
+            pullAwaitingLoad = true;
+        }
+        refreshSelectedNav(id);
+        if (!pullAwaitingLoad) finishPullRefresh(true);
+    }
+
+    private void finishPullRefresh(final boolean ok) {
+        if (!pullRefreshing) return;
+        pullRefreshing = false;
+        pullAwaitingLoad = false;
+        main.removeCallbacks(pullTimeoutTask);
+        if (pullRefView == null) return;
+        pullRefProgress.setVisibility(View.GONE);
+        pullRefText.setText(ok ? "已刷新" : "刷新失败");
+        pullRefView.setAlpha(1f);
+        main.removeCallbacks(pullHideTask);
+        main.postDelayed(pullHideTask, 520L);
+    }
+
+    private void hidePullIndicator() {
+        if (pullRefreshing || pullDragging || pullRefView == null) return;
+        pullRefView.animate().cancel();
+        pullRefView.animate().translationY(pullHiddenY()).alpha(0f).setDuration(160L)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!pullRefreshing && !pullDragging && pullRefView != null) {
+                            pullRefView.setVisibility(View.GONE);
+                        }
+                    }
+                }).start();
     }
 
     /** Keeps 选集 label + episode grid as the last two children of rightCol (order: groupScroll, epLabel, epArea). */
@@ -1960,9 +2235,10 @@ public class VodTabView extends FrameLayout {
             showAllClassesDialog();
             return;
         }
-        // 再次点击已选中的栏目 = 刷新当前栏目（第一次点击只负责选中）
+        // 电视端：再次点击已选中的栏目 = 刷新当前栏目（第一次点击只负责选中）；
+        // 手机端不再通过重复点击栏目刷新，改为在栏目内容顶部下拉刷新。
         if (pillSelected(id)) {
-            refreshSelectedNav(id);
+            if (!Ui.isCompact(getContext())) refreshSelectedNav(id);
             return;
         }
         if (!Ui.isCompact(getContext())) {
@@ -2446,6 +2722,7 @@ public class VodTabView extends FrameLayout {
             refreshHeader();
             refreshNavSelection();
             updateFooter();
+            finishPullRefresh(false);
             return;
         }
         source = src;
@@ -2506,6 +2783,7 @@ public class VodTabView extends FrameLayout {
                             refreshNavSelection();
                             refreshSourceList();
                             updateFooter();
+                            finishPullRefresh(false);
                             if (autoSwitchToHealthy(src)) return;
                             if (pendingFocusGrid) {
                                 pendingFocusGrid = false;
@@ -2533,6 +2811,7 @@ public class VodTabView extends FrameLayout {
                         refreshNavSelection();
                         refreshHeader();
                         updateFooter();
+                        finishPullRefresh(true);
                         grid.scrollToPosition(0);
                         if (pendingFocusGrid) {
                             if (!liveMode && !settingsMode && !mineMode && !historyMode) {
