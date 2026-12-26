@@ -46,7 +46,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AppTheme.apply(this);
-        Ui.applyTvFontScale(this);
         setupImmersiveWindow();
         repo = ChannelRepository.get(this);
         vodRepo = VodRepository.get(this);
@@ -253,7 +252,6 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        Ui.applyTvFontScale(this);
         // 跟随系统：系统深色 / 浅色切换时整个界面需要重建以套用新主题（2027新年主题固定，不随系统重建）
         if (PlayerPalette.resolve(this).kind != AppTheme.kind()) {
             rethemeToSettings = settingsTab != null && vodTab != null && vodTab.isSettingsMode();
@@ -293,6 +291,14 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // 电视端：遥控器「菜单」键随时快速唤起搜索弹窗（手机端无此键，保持原行为）。
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getKeyCode() == KeyEvent.KEYCODE_MENU
+                && event.getRepeatCount() == 0
+                && !Ui.isCompact(this)) {
+            openSearch();
+            return true;
+        }
         // Reliable DOWN-out of 设置's last row: the ScrollView would otherwise keep the key and
         // leave focus trapped at the bottom; hand it to the 设置 pill instead.
         if (event.getAction() == KeyEvent.ACTION_DOWN
@@ -367,15 +373,20 @@ public class MainActivity extends Activity {
     /** onPause 时存在被隐藏的搜索结果弹窗 → onResume 时恢复。 */
     private boolean restoreSearchOnResume = false;
 
-    /** 搜索结果弹窗被 hide() 隐藏但尚未 dismiss（已进入详情 / 播放）。 */
+    /** 搜索结果弹窗被 hide() 隐藏但尚未 dismiss（已进入详情 / 播放）。不依赖 isShowing()。 */
     private boolean hasHiddenSearch() {
-        return searchDlg != null && !searchDlg.isShowing() && !searchDlg.isClosed();
+        return searchDlg != null && searchDlg.isHiddenForPick();
     }
 
     private void openSearch() {
         if (searchDlg != null) {
-            if (searchDlg.isShowing()) return;
-            // 残留的隐藏弹窗：先彻底关闭再重新打开
+            if (searchDlg.isVisibleNow()) return;
+            if (searchDlg.isHiddenForPick()) {
+                // 处于详情 / 播放流程中再次唤起搜索：直接恢复原结果弹窗
+                searchDlg.showAgainAtResult();
+                return;
+            }
+            // 残留的隐藏弹窗：先彻底关闭再重新打开（Android 9 上 isShowing() 可能残留为 true）
             SearchDialog old = searchDlg;
             searchDlg = null;
             try {

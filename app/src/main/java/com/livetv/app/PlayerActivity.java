@@ -218,7 +218,6 @@ public class PlayerActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AppTheme.apply(this);
-        Ui.applyTvFontScale(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT >= 19) {
             getWindow().getDecorView().setSystemUiVisibility(
@@ -267,7 +266,6 @@ public class PlayerActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        Ui.applyTvFontScale(this);
         if (pal != null && PlayerPalette.resolve(this) != pal) {
             // 跟随系统切换深 / 浅色：重建播放器界面以整体换肤（偏好设置不受影响）
             recreate();
@@ -463,7 +461,7 @@ public class PlayerActivity extends Activity {
         topIcon.setBackground(Ui.round(pal.popupIconBg, 13, this));
         topIcon.setTextColor(pal.popupIconText);
         topIcon.setTypeface(Ui.font(this, 700));
-        topIcon.setTextSize(18f);
+        Ui.textSize(topIcon, 18f);
         topIcon.setIncludeFontPadding(false);
         topIcon.setSingleLine(true);
         topBar.addView(topIcon, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
@@ -510,7 +508,7 @@ public class PlayerActivity extends Activity {
         bottomNumber = new TextView(this);
         bottomNumber.setTextColor(pal.popupIconText);
         bottomNumber.setTypeface(Ui.font(this, 600));
-        bottomNumber.setTextSize(13.5f);
+        Ui.textSize(bottomNumber, 13.5f);
         bottomNumber.setIncludeFontPadding(false);
         bottomNumber.setSingleLine(true);
         bottomNumber.setGravity(Gravity.CENTER);
@@ -528,7 +526,7 @@ public class PlayerActivity extends Activity {
         speedBtn.setText("倍速 " + speedLabel(liveSpeed));
         speedBtn.setTextColor(pal.pillText);
         speedBtn.setTypeface(Ui.font(this, 600));
-        speedBtn.setTextSize(13.5f);
+        Ui.textSize(speedBtn, 13.5f);
         speedBtn.setIncludeFontPadding(false);
         speedBtn.setSingleLine(true);
         speedBtn.setGravity(Gravity.CENTER);
@@ -543,12 +541,12 @@ public class PlayerActivity extends Activity {
         slp.leftMargin = Ui.dp(this, 10);
         bottomRow.addView(speedBtn, slp);
 
-        // 清晰度：显示当前档位，电视端 ↓ 把焦点移到底栏后按 OK 选择；出错时可点按重试
+        // 清晰度：显示当前实际清晰度（如「清晰度 1080P」），电视端 ↓ 把焦点移到底栏后按 OK 选择；出错时可点按重试
         qualityBtn = new TextView(this);
-        qualityBtn.setText("清晰度");
+        qualityBtn.setText("清晰度 自动");
         qualityBtn.setTextColor(pal.pillText);
         qualityBtn.setTypeface(Ui.font(this, 600));
-        qualityBtn.setTextSize(13.5f);
+        Ui.textSize(qualityBtn, 13.5f);
         qualityBtn.setIncludeFontPadding(false);
         qualityBtn.setSingleLine(true);
         qualityBtn.setGravity(Gravity.CENTER);
@@ -625,7 +623,7 @@ public class PlayerActivity extends Activity {
         zapIcon.setBackground(Ui.round(pal.popupIconBg, 16, this));
         zapIcon.setTextColor(pal.popupIconText);
         zapIcon.setTypeface(Ui.font(this, 700));
-        zapIcon.setTextSize(24f);
+        Ui.textSize(zapIcon, 24f);
         zapIcon.setIncludeFontPadding(false);
         zapIcon.setSingleLine(true);
         zapOverlay.addView(zapIcon, new LinearLayout.LayoutParams(Ui.dp(this, 68), Ui.dp(this, 68)));
@@ -705,7 +703,7 @@ public class PlayerActivity extends Activity {
         numberText = new TextView(this);
         numberText.setTextColor(pal.text);
         numberText.setTypeface(Ui.font(this, 600));
-        numberText.setTextSize(19f);
+        Ui.textSize(numberText, 19f);
         numberText.setIncludeFontPadding(false);
         numberText.setSingleLine(true);
         numberBox.addView(numberText);
@@ -761,10 +759,10 @@ public class PlayerActivity extends Activity {
                 lp.height = sz;
                 zapIcon.setLayoutParams(lp);
             }
-            zapIcon.setTextSize(land ? 18f : 24f);
+            Ui.textSize(zapIcon, land ? 18f : 24f);
         }
-        if (zapName != null) zapName.setTextSize(land ? 20f : 26f);
-        if (zapSub != null) zapSub.setTextSize(land ? 12f : 13.5f);
+        if (zapName != null) Ui.textSize(zapName, land ? 20f : 26f);
+        if (zapSub != null) Ui.textSize(zapSub, land ? 12f : 13.5f);
         if (zapName != null && zapName.getParent() instanceof LinearLayout) {
             LinearLayout col = (LinearLayout) zapName.getParent();
             if (col.getLayoutParams() instanceof LinearLayout.LayoutParams) {
@@ -842,11 +840,11 @@ public class PlayerActivity extends Activity {
     private void bindChannel() {
         if (channel == null) return;
         int len = channel.logo == null ? 0 : channel.logo.length();
-        topIcon.setTextSize(len >= 4 ? 11.5f : (len == 3 ? 14f : 18f));
+        Ui.textSize(topIcon, len >= 4 ? 11.5f : (len == 3 ? 14f : 18f));
         topIcon.setText(channel.logo);
         topName.setText(channel.name);
 
-        zapIcon.setTextSize(len >= 4 ? 17f : (len == 3 ? 21f : 25f));
+        Ui.textSize(zapIcon, len >= 4 ? 17f : (len == 3 ? 21f : 25f));
         zapIcon.setText(channel.logo);
         zapName.setText(channel.name);
 
@@ -1044,7 +1042,7 @@ public class PlayerActivity extends Activity {
     private void resetQuality() {
         qualityPick = 0;
         qualityPinned = false;
-        if (qualityBtn != null) qualityBtn.setText("清晰度");
+        if (qualityBtn != null) qualityBtn.setText("清晰度 自动");
     }
 
     /** 每 500ms 跟随播放器轨道刷新清晰度标签；尚未手动选择时把多档清晰度默认固定到最高档。 */
@@ -1057,27 +1055,38 @@ public class PlayerActivity extends Activity {
                 qualityPinned = VideoQuality.apply(p, opts.get(0).height);
             }
         }
-        int h = VideoQuality.selectedHeight(p);
-        if (h > 0 && qualityBtn != null) {
-            String label = VideoQuality.label(h);
-            if (!label.contentEquals(qualityBtn.getText())) qualityBtn.setText(label);
+        if (qualityBtn != null) {
+            // 优先用已选视频轨道，其次用解码输出尺寸：始终把当前清晰度显示在底栏按钮上
+            int[] sz = VideoQuality.selectedSize(p);
+            String text = sz[1] > 0 ? "清晰度 " + VideoQuality.label(sz[0], sz[1]) : "清晰度 自动";
+            if (!text.contentEquals(qualityBtn.getText())) qualityBtn.setText(text);
         }
     }
 
     private void showQualityDialog() {
         final androidx.media3.common.Player p = controller == null ? null : controller.getPlayer();
         final java.util.List<VideoQuality.Option> opts = VideoQuality.options(p);
+        final int[] sz = VideoQuality.selectedSize(p);
         if (opts.size() <= 1) {
-            Ui.toast(getApplicationContext(), opts.isEmpty() ? "当前视频暂无可选清晰度"
-                    : "当前视频仅提供 " + opts.get(0).label + " 一档清晰度");
+            if (opts.isEmpty()) {
+                Ui.toast(getApplicationContext(), sz[1] > 0
+                        ? "当前视频清晰度：" + VideoQuality.detailLabel(sz[0], sz[1])
+                        : "当前视频暂无可选清晰度");
+            } else {
+                VideoQuality.Option o = opts.get(0);
+                int w = o.width > 0 ? o.width : (o.height == sz[1] ? sz[0] : 0);
+                Ui.toast(getApplicationContext(), "当前视频仅提供 " + VideoQuality.detailLabel(w, o.height) + " 一档清晰度");
+            }
             return;
         }
-        int cur = qualityPick > 0 ? qualityPick : VideoQuality.selectedHeight(p);
+        int curH = sz[1] > 0 ? sz[1] : qualityPick;
         int checked = 0;
         String[] labels = new String[opts.size()];
         for (int i = 0; i < opts.size(); i++) {
-            labels[i] = opts.get(i).label + (i == 0 ? "（最高）" : "");
-            if (opts.get(i).height == cur) checked = i;
+            VideoQuality.Option o = opts.get(i);
+            int w = o.width > 0 ? o.width : (o.height == curH ? sz[0] : 0);
+            labels[i] = VideoQuality.detailLabel(w, o.height) + (i == 0 ? "（最高）" : "");
+            if (o.height == curH) checked = i;
         }
         AppDialog.singleChoice(this, "视频清晰度", labels, checked, new AppDialog.OnChoice() {
             @Override
@@ -1087,7 +1096,8 @@ public class PlayerActivity extends Activity {
                 qualityPick = o.height;
                 qualityPinned = true;
                 if (VideoQuality.apply(p, o.height)) {
-                    Ui.toast(getApplicationContext(), "已切换到 " + o.label);
+                    int w = o.width > 0 ? o.width : (o.height == sz[1] ? sz[0] : 0);
+                    Ui.toast(getApplicationContext(), "已切换到 " + VideoQuality.detailLabel(w, o.height));
                 }
             }
         });
@@ -1130,7 +1140,16 @@ public class PlayerActivity extends Activity {
 
     private void clearTvFocus() {
         View f = getCurrentFocus();
-        if (f != null) f.clearFocus();
+        if (f == null) return;
+        // clearFocus() 会自动把焦点重新分配给同一层级里第一个可聚焦控件（又落回「倍速」按钮），
+        // 这里先临时屏蔽底栏的焦点可达性，确保焦点真正回到画面上，返回键 / ↑ 才能退出底栏。
+        if (bottomBar != null) {
+            bottomBar.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        }
+        f.clearFocus();
+        if (bottomBar != null && !compact) {
+            bottomBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        }
     }
 
     /** 倍速短标签，如 "1.0x" / "0.75x" / "1.25x"。 */
@@ -1381,7 +1400,7 @@ public class PlayerActivity extends Activity {
             Context c = parent.getContext();
             TextView chip = new TextView(c);
             chip.setGravity(Gravity.CENTER);
-            chip.setTextSize(13f);
+            Ui.textSize(chip, 13f);
             chip.setIncludeFontPadding(false);
             chip.setSingleLine(true);
             chip.setEllipsize(TextUtils.TruncateAt.END);

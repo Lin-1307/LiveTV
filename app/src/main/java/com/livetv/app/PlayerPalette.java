@@ -360,7 +360,7 @@ final class PlayerPalette {
     TextView touchButton(Context c, String text) {
         TextView b = new TextView(c);
         b.setText(text);
-        b.setTextSize(14f);
+        Ui.textSize(b, 14f);
         b.setTypeface(Ui.font(c, 600));
         b.setIncludeFontPadding(false);
         b.setSingleLine(true);

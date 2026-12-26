@@ -46,12 +46,17 @@ public class UpdateDownloadService extends Service {
 
     // ================================================================ helpers called from AppUpdater
 
-    /** 下载开始：启动前台服务（立即显示 0% 进度通知并加锁）。 */
+    /** 下载开始：启动前台服务（立即显示进度通知并加锁）；pct 为续传时已有的初始进度。 */
     static void start(Context c, String ver) {
+        start(c, ver, 0);
+    }
+
+    static void start(Context c, String ver, int pct) {
         Context app = c.getApplicationContext();
         Intent i = new Intent(app, UpdateDownloadService.class);
         i.setAction(ACTION_START);
         i.putExtra(EXTRA_VER, safe(ver));
+        i.putExtra(EXTRA_PCT, Math.max(0, Math.min(99, pct)));
         try {
             if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i);
             else app.startService(i);
@@ -124,9 +129,9 @@ public class UpdateDownloadService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_START.equals(action)) {
             version = safe(intent.getStringExtra(EXTRA_VER));
-            percent = 0;
+            percent = Math.max(0, Math.min(99, intent.getIntExtra(EXTRA_PCT, 0)));
             acquireLocks();
-            Notification n = buildProgress(version, 0);
+            Notification n = buildProgress(version, percent);
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             } else {
@@ -241,7 +246,7 @@ public class UpdateDownloadService extends Service {
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_update)
                 .setContentTitle("云视界更新 v" + ver)
-                .setContentText("正在下载 " + pct + "% · 支持息屏 / 后台继续下载")
+                .setContentText("正在下载 " + pct + "% · 支持断点续传 / 息屏继续下载")
                 .setContentIntent(pi)
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)

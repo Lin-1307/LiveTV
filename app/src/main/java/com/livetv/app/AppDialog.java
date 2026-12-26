@@ -45,6 +45,18 @@ public final class AppDialog extends Dialog {
     private final boolean compact;
     private final DisplayMetrics dm;
     private final PlayerPalette pal;
+    /** 长文本弹窗的滚动正文；遥控器上下键在 Dialog 层直接翻页，不依赖正文自身获得焦点。 */
+    private MaxScrollView scrollBody;
+    /** 弹窗显示后需要落焦点的控件（窗口真正拿到焦点时再补一次 requestFocus）。 */
+    private View pendingFocus;
+
+    /**
+     * 弹窗内文字尺寸：电视端不做额外的 1.2× 放大（Ui.textSize 只保留基准大小），避免放大后的正文超出卡片被裁切；
+     * 手机端按传入尺寸原样使用（并跟随系统字体大小）。
+     */
+    private float dsp(float sp) {
+        return compact ? sp : sp / Ui.TV_FONT_SCALE;
+    }
 
     private AppDialog(Context c) {
         super(c, android.R.style.Theme_Translucent_NoTitleBar);
@@ -83,13 +95,13 @@ public final class AppDialog extends Dialog {
             row.setClickable(true);
             row.setSelected(selected);
 
-            TextView mark = Ui.tv(c, selected ? "✓" : "", 16f, d.pal.accent, 700);
+            TextView mark = Ui.tv(c, selected ? "✓" : "", d.dsp(16f), d.pal.accent, 700);
             mark.setGravity(Gravity.CENTER);
             mark.setIncludeFontPadding(false);
             mark.setTextColor(d.rowTextColor(selected, true));
             row.addView(mark, new LinearLayout.LayoutParams(Ui.dp(c, 24), LinearLayout.LayoutParams.WRAP_CONTENT));
 
-            TextView label = Ui.tv(c, labels[i] == null ? "" : labels[i], 14.5f,
+            TextView label = Ui.tv(c, labels[i] == null ? "" : labels[i], d.dsp(14.5f),
                     selected ? d.pal.text : d.pal.soft, selected ? 600 : 500);
             label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);
@@ -154,10 +166,13 @@ public final class AppDialog extends Dialog {
         LinearLayout card = d.createCard(root, 560);
         d.addHeader(card, title);
 
-        TextView body = Ui.multiTv(c, message == null ? "" : message, d.compact ? 14f : 14.5f, d.pal.soft, 400);
+        TextView body = Ui.multiTv(c, message == null ? "" : message, d.dsp(d.compact ? 14f : 14.5f), d.pal.soft, 400);
         body.setLineSpacing(Ui.dp(c, 4), 1f);
-        MaxScrollView sv = new MaxScrollView(c, d.bodyMaxHeight(0.56f, d.compact ? 230 : 270));
-        if (dpadScroll) sv.enableDpadScroll();
+        // 电视端所有长文本弹窗都可遥控器上下键翻页：较长的更新说明 / 免责声明不会再被卡片裁掉。
+        // 滚动由 Dialog.dispatchKeyEvent 直接处理，初始焦点始终落在「知道了」按钮上，避免正文区拿不到焦点。
+        int maxH = d.bodyMaxHeight(d.compact ? 0.56f : 0.68f, d.compact ? 230 : 200);
+        MaxScrollView sv = new MaxScrollView(c, maxH);
+        d.scrollBody = sv;
         sv.addView(body, new FrameLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(
@@ -176,8 +191,49 @@ public final class AppDialog extends Dialog {
         });
         btns.addView(ok);
 
-        d.showWith(root, dpadScroll ? sv : ok, false, false);
+        d.showWith(root, ok, false, false);
         return d;
+    }
+
+    /** 当前是否还没有任何子控件拿到焦点（焦点落在窗口装饰 / 根容器 / 空）。 */
+    private boolean isWindowFocusPending() {
+        View cur = getCurrentFocus();
+        if (cur == null) return true;
+        return !(cur instanceof TextView) && cur == getWindow().getDecorView();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && pendingFocus != null && !pendingFocus.hasFocus()) pendingFocus.requestFocus();
+    }
+
+    /**
+     * 长文本弹窗的遥控器翻页：上下键 / 翻页键先滚动正文，滚到顶或底后把按键交还系统焦点导航
+     * （电视上按 ↓ 读完全文后自然落到「知道了」，手机上滚动到底后 ↑ 也可回到按钮）。
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN && pendingFocus != null
+                && !pendingFocus.hasFocus() && isWindowFocusPending()
+                && (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER || event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+            // 兜底：个别机型窗口焦点回调晚于首次按键，确定键先用于落焦点而不是误触遮罩
+            pendingFocus.requestFocus();
+            return true;
+        }
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN && scrollBody != null && scrollBody.isAttachedToWindow()) {
+            int kc = event.getKeyCode();
+            boolean down = kc == KeyEvent.KEYCODE_DPAD_DOWN || kc == KeyEvent.KEYCODE_PAGE_DOWN;
+            boolean up = kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_PAGE_UP;
+            int dir = down ? 1 : (up ? -1 : 0);
+            if (dir != 0 && scrollBody.canScrollVertically(dir)) {
+                int viewport = scrollBody.getHeight() - scrollBody.getPaddingTop() - scrollBody.getPaddingBottom();
+                int step = Math.max(Ui.dp(c, 24), (int) (viewport * 0.72f));
+                scrollBody.smoothScrollBy(0, dir * step);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     /** Single-line input dialog with hint text and 取消 / positive buttons. */
@@ -190,7 +246,7 @@ public final class AppDialog extends Dialog {
 
         final EditText input = new EditText(c);
         input.setSingleLine(true);
-        input.setTextSize(d.compact ? 14.5f : 15f);
+        Ui.textSize(input, d.dsp(d.compact ? 14.5f : 15f));
         input.setTextColor(d.pal.text);
         input.setHintTextColor(d.pal.faint);
         input.setHint(hint == null ? "" : hint);
@@ -211,7 +267,7 @@ public final class AppDialog extends Dialog {
         card.addView(input, ilp);
 
         if (help != null && !help.isEmpty()) {
-            TextView helpView = Ui.tv(c, help, 12f, d.pal.muted, 400);
+            TextView helpView = Ui.tv(c, help, d.dsp(12f), d.pal.muted, 400);
             helpView.setLineSpacing(Ui.dp(c, 3), 1f);
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -298,6 +354,9 @@ public final class AppDialog extends Dialog {
                 dismiss();
             }
         });
+        // 只负责点空白关闭：不能自己成为焦点（否则初始焦点落空时，遥控器按下确定会误触遮罩直接关掉弹窗）
+        root.setFocusable(false);
+        root.setFocusableInTouchMode(false);
         return root;
     }
 
@@ -309,6 +368,9 @@ public final class AppDialog extends Dialog {
         card.setBackground(pal.dialogCardBg(c));
         card.setPadding(padH, padV, padH, padV);
         card.setClickable(true);
+        // 卡片只拦截点击（防止穿透到遮罩关闭弹窗），自身不参与焦点导航
+        card.setFocusable(false);
+        card.setFocusableInTouchMode(false);
         // 保持默认的 clipChildren=true：卡片关闭裁剪会把 RenderNode.setClipToBounds(false) 传给子视图
         // （Android 14+），导致滚动区域里的长文本溢出并盖住弹窗标题与按钮。
         card.setClipChildren(true);
@@ -333,12 +395,12 @@ public final class AppDialog extends Dialog {
         blp.rightMargin = Ui.dp(c, 10);
         head.addView(bar, blp);
 
-        TextView titleView = Ui.tv(c, title == null ? "" : title, compact ? 18f : 19.5f, pal.text, 700);
+        TextView titleView = Ui.tv(c, title == null ? "" : title, dsp(compact ? 18f : 19.5f), pal.text, 700);
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         head.addView(titleView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView close = Ui.tv(c, "✕", 13f, pal.muted, 600);
+        TextView close = Ui.tv(c, "✕", dsp(13f), pal.muted, 600);
         close.setGravity(Gravity.CENTER);
         close.setIncludeFontPadding(false);
         close.setFocusable(true);
@@ -372,7 +434,7 @@ public final class AppDialog extends Dialog {
     private TextView makeButton(String text, boolean primary) {
         TextView b = new TextView(c);
         b.setText(text);
-        b.setTextSize(14.5f);
+        Ui.textSize(b, dsp(14.5f));
         b.setTypeface(Ui.font(c, 600));
         b.setIncludeFontPadding(false);
         b.setSingleLine(true);
@@ -459,7 +521,18 @@ public final class AppDialog extends Dialog {
         if (w != null) {
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         }
-        if (focus != null) focus.requestFocus();
+        pendingFocus = focus;
+        if (focus != null) {
+            // show() 刚返回时窗口往往还没完成附着，直接 requestFocus 会失败；post 一次 + onWindowFocusChanged 再补一次
+            focus.requestFocus();
+            final View target = focus;
+            target.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (pendingFocus == target && !target.hasFocus()) target.requestFocus();
+                }
+            });
+        }
         if (showIme && focus != null) {
             final View target = focus;
             target.postDelayed(new Runnable() {
@@ -522,49 +595,6 @@ public final class AppDialog extends Dialog {
                 cap = Math.min(cap, MeasureSpec.getSize(heightMeasureSpec));
             }
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(Math.max(0, cap), MeasureSpec.AT_MOST));
-        }
-
-        /**
-         * 遥控器可聚焦滚动：上下键按视口高度翻页式滚动；滚到顶 / 到底后把按键交还系统焦点，
-         * 使焦点能自然移到「知道了」按钮或关闭按钮。
-         */
-        void enableDpadScroll() {
-            setFocusable(true);
-            setFocusableInTouchMode(false);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setDefaultFocusHighlightEnabled(false);
-            setOnKeyListener(new View.OnKeyListener() {
-                @Override
-                public boolean onKey(View v, int keyCode, KeyEvent event) {
-                    if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-                    int viewport = getHeight() - getPaddingTop() - getPaddingBottom();
-                    int step = Math.max(1, (int) (viewport * 0.72f));
-                    switch (keyCode) {
-                        case KeyEvent.KEYCODE_DPAD_DOWN:
-                        case KeyEvent.KEYCODE_PAGE_DOWN:
-                            if (canScrollVertically(1)) {
-                                smoothScrollBy(0, step);
-                                return true;
-                            }
-                            return false;
-                        case KeyEvent.KEYCODE_DPAD_UP:
-                        case KeyEvent.KEYCODE_PAGE_UP:
-                            if (canScrollVertically(-1)) {
-                                smoothScrollBy(0, -step);
-                                return true;
-                            }
-                            return false;
-                        case KeyEvent.KEYCODE_DPAD_CENTER:
-                        case KeyEvent.KEYCODE_ENTER:
-                            if (canScrollVertically(1)) {
-                                smoothScrollBy(0, step);
-                                return true;
-                            }
-                            return false;
-                        default:
-                            return false;
-                    }
-                }
-            });
         }
     }
 }

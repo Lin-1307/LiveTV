@@ -5,9 +5,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RadialGradient;
-import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.SystemClock;
@@ -18,8 +15,7 @@ import java.util.Random;
 /**
  * 2027 新年主题背景装饰层（始终位于内容下方，不拦截焦点 / 触摸）：
  * <ul>
- *   <li>海报风格的金色大字「2027」与竖排「羊年」——直接绘制在背景上（带倾斜角度与渐变描边，不使用方框徽章）；</li>
- *   <li>从顶部垂下的两串鞭炮（红筒金边 + 金色挂绳 + 底部火花）；</li>
+ *   <li>海报风格的金色大字「2027」与毛笔书法体「新年快乐」（鎏金渐变 + 深红投影，倾斜排版，不使用方框徽章）；</li>
  *   <li>逐帧轻量动画：六角雪花、细雪与闪烁的金色星点。</li>
  * </ul>
  * 其他主题下不会创建本视图。手机（compact）与电视横屏各自计算版面位置。
@@ -31,7 +27,6 @@ class SnowfallView extends View {
     private static final int SPARK_COUNT = 10;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF tmpRect = new RectF();
 
     private final float[] baseX = new float[FLAKE_COUNT];
     private final float[] baseY = new float[FLAKE_COUNT];
@@ -62,17 +57,14 @@ class SnowfallView extends View {
     private boolean compact;
     private float unit;          // 装饰基准单位 ≈ min(w,h) * 3.6%
     private float yrCx, yrCy, yrTs;
-    private float znX, znY, znTs;
-    private final float[] fcX = new float[2];
-    private final float[] fcLen = new float[2];
-    private static final int FC_COUNT_A = 8;
-    private static final int FC_COUNT_B = 6;
+    private float nyCx, nyCy, nyTs;
 
     private Shader yrShader;
-    private Shader znShader;
-    private Shader bodyShader;
-    private Shader bandShader;
-    private Shader glowShader;
+    private Shader nyShader;
+
+    private static final String NY_TEXT = "新年快乐";
+    private static Typeface brushTypeface;
+    private static boolean brushTried;
 
     private boolean running = false;
     private long startAt = 0L;
@@ -129,7 +121,8 @@ class SnowfallView extends View {
         float u = Math.min(w, h);
         unit = Math.max(Ui.dpf(c, 24f), u * 0.036f);
         yrTs = u * 0.138f;
-        znTs = u * 0.064f;
+        // 「新年快乐」毛笔字：手机缩小放在品牌与大年份之间，电视放在搜索与年份之间的留白处
+        nyTs = compact ? u * 0.074f : u * 0.104f;
 
         // 海报主标题「2027」：右上角、逆时针倾斜
         paint.setShader(null);
@@ -143,36 +136,30 @@ class SnowfallView extends View {
         float right = compact ? w - Math.max(Ui.dpf(c, 14f), u * 0.035f) : w - w * 0.078f;
         yrCy = compact ? h * 0.076f : h * 0.104f;
         yrCx = right - tw * 0.5f;
-        // 竖排「羊年」：紧贴大字左侧，像海报的落款
-        znX = right - tw - znTs * 0.74f;
-        znY = compact ? h * 0.074f : h * 0.100f;
 
-        // 两串鞭炮：手机挂在品牌与大字之间的空白处；电视挂在搜索与大字之间
-        if (compact) {
-            fcX[0] = w * 0.405f;
-            fcX[1] = w * 0.492f;
-        } else {
-            fcX[0] = w * 0.526f;
-            fcX[1] = w * 0.568f;
-        }
-        fcLen[0] = unit * 8.6f;
-        fcLen[1] = unit * 6.9f;
+        // 「新年快乐」：横向四字，位于大年份左侧（紧邻但不重叠），尽量落在顶部状态栏留白内，不压住分类标签行
+        nyCx = compact ? w * 0.405f : w * 0.552f;
+        nyCy = compact ? h * 0.072f : h * 0.106f;
 
         yrShader = new LinearGradient(0, -yrTs * 0.78f, 0, yrTs * 0.24f,
                 new int[]{0xE6FFF3C4, 0xD9FFD166, 0xC2E2A03C, 0x99A5661E},
                 new float[]{0f, 0.36f, 0.72f, 1f}, Shader.TileMode.CLAMP);
-        znShader = new LinearGradient(0, -znTs * 1.15f, 0, znTs * 1.15f,
-                new int[]{0xEBFFF0B8, 0xDBFFD166, 0xBBD08F35},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
-        bodyShader = new LinearGradient(0, -unit * 0.25f, 0, unit * 0.25f,
-                new int[]{0xFFF25440, 0xFFDB2B20, 0xFF9C1612},
-                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
-        bandShader = new LinearGradient(0, -unit * 0.25f, 0, unit * 0.25f,
-                new int[]{0xFFFFEDAA, 0xFFE9B54C, 0xFFB07720},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
-        glowShader = new RadialGradient(0, 0, unit * 0.52f,
-                new int[]{0x99FFD166, 0x33FF9A3C, 0x00FF9A3C},
-                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
+        nyShader = new LinearGradient(0, -nyTs * 0.86f, 0, nyTs * 0.16f,
+                new int[]{0xFFFFFEF6, 0xFFFFF2C4, 0xFFFAD983, 0xFFE7B357},
+                new float[]{0f, 0.34f, 0.72f, 1f}, Shader.TileMode.CLAMP);
+    }
+
+    /** 毛笔书法体（Ma Shan Zheng 子集，仅含「新年快乐」四字，SIL OFL 1.1）；缺失时退回衬线粗体。 */
+    private static Typeface brushTypeface(Context c) {
+        if (!brushTried) {
+            brushTried = true;
+            try {
+                brushTypeface = Typeface.createFromAsset(c.getApplicationContext().getAssets(), "fonts/NewYearBrush.ttf");
+            } catch (Throwable t) {
+                brushTypeface = null;
+            }
+        }
+        return brushTypeface != null ? brushTypeface : Typeface.create("serif", Typeface.BOLD);
     }
 
     @Override
@@ -213,9 +200,8 @@ class SnowfallView extends View {
         Context c = getContext();
         float t = (SystemClock.uptimeMillis() - startAt) / 1000f;
 
-        // ---- 静态海报层：金色大字 + 鞭炮
+        // ---- 静态海报层：金色大字「2027」+ 毛笔「新年快乐」
         drawPoster(canvas);
-        drawFirecrackers(canvas);
 
         // ---- 动态层：细雪
         paint.setShader(null);
@@ -292,148 +278,51 @@ class SnowfallView extends View {
         canvas.drawText("2027", 0f, 0f, paint);
         canvas.restore();
 
-        // 竖排「羊年」——衬线粗体，像春联落款
+        // 「新年快乐」——毛笔书法体，整体微倾，像海报题字：暖金光晕 + 深红投影 + 鎏金渐变 + 细描边
         paint.setShader(null);
         paint.setStyle(Paint.Style.FILL);
-        paint.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        paint.setTextSize(znTs);
+        paint.setTypeface(brushTypeface(getContext()));
+        paint.setTextSize(nyTs);
         paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSkewX(0.04f);
-        float y1 = -znTs * 0.56f + znTs * 0.35f;
-        float y2 = znTs * 0.54f + znTs * 0.35f;
-
-        canvas.save();
-        canvas.translate(znX, znY);
-        canvas.rotate(-8f);
-        paint.setShader(znShader);
-        canvas.drawText("羊", 0f, y1, paint);
-        canvas.drawText("年", 0f, y2, paint);
-        paint.setShader(null);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1.2f, znTs * 0.030f));
-        paint.setColor(0x44FFE9A8);
-        canvas.drawText("羊", 0f, y1, paint);
-        canvas.drawText("年", 0f, y2, paint);
-        canvas.restore();
-
         paint.setTextSkewX(0f);
         paint.setLetterSpacing(0f);
-    }
-
-    // ================================================================ firecrackers
-
-    private void drawFirecrackers(Canvas canvas) {
-        drawFirecrackerString(canvas, fcX[0], fcLen[0], FC_COUNT_A);
-        drawFirecrackerString(canvas, fcX[1], fcLen[1], FC_COUNT_B);
-    }
-
-    private void drawFirecrackerString(Canvas canvas, float topX, float totalLen, int count) {
-        float u = unit;
-        float sway = u * 0.16f;
-        float mainL = u * 1.30f;
-        float mainW = u * 0.50f;
-        float bottomY = totalLen - u * 0.42f - mainL;   // 底部竖挂大鞭炮的顶端
-        float cordEndY = bottomY + mainL * 0.22f;       // 挂绳没入大鞭炮
-
-        // 金色挂绳（轻微弧线）
-        paint.setShader(null);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(Math.max(1.8f, u * 0.06f));
-        paint.setColor(0xE6E8B24A);
-        Path cord = new Path();
-        cord.moveTo(topX, 0f);
-        cord.cubicTo(topX + sway, cordEndY * 0.34f, topX - sway, cordEndY * 0.68f, topX, cordEndY);
-        canvas.drawPath(cord, paint);
-
-        // 顶部金珠 + 红结
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xCCFFD166);
-        canvas.drawCircle(topX, u * 0.16f, u * 0.11f, paint);
-        paint.setColor(0xFFD4281F);
-        tmpRect.set(topX - u * 0.13f, u * 0.26f, topX + u * 0.13f, u * 0.52f);
-        canvas.drawRoundRect(tmpRect, u * 0.07f, u * 0.07f, paint);
-        paint.setColor(0xAAFFE08A);
-        canvas.drawRect(topX - u * 0.13f, u * 0.37f, topX + u * 0.13f, u * 0.40f, paint);
-
-        // 左右交错的鞭炮筒（红筒金边）
-        float L = u * 1.02f;
-        float W = u * 0.36f;
-        float startY = u * 0.46f;
-        float step = u * 0.78f;
-        for (int i = 0; i < count; i++) {
-            float yc = startY + i * step;
-            float t = cordEndY > 0f ? Math.min(1f, yc / cordEndY) : 0f;
-            float xo = topX + 3f * t * (1f - t) * (1f - 2f * t) * sway;
-            boolean right = (i % 2 == 0);
-            canvas.save();
-            canvas.translate(xo, yc);
-            canvas.rotate(right ? 32f : 148f);
-            drawCracker(canvas, -W * 0.10f, L, W);
-            canvas.restore();
-        }
-
-        // 底部竖挂的大鞭炮
+        float step = nyTs * 1.03f;
         canvas.save();
-        canvas.translate(topX, bottomY);
-        canvas.rotate(90f);
-        drawCracker(canvas, 0f, mainL, mainW);
+        canvas.translate(nyCx, nyCy + nyTs * 0.34f);
+        canvas.rotate(-6f);
+        // 逐字绘制：轻微的高低 / 倾角变化，接近手写春联的自然错落
+        final float[] dy = {0f, 0.035f, -0.02f, 0.02f};
+        final float[] rot = {-3.5f, 1.5f, -1.5f, 2.5f};
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < 4; i++) {
+                float cx = (i - 1.5f) * step;
+                canvas.save();
+                canvas.translate(cx, dy[i] * nyTs);
+                canvas.rotate(rot[i]);
+                if (pass == 0) {
+                    // 深红投影 + 鎏金渐变字面
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setShader(nyShader);
+                    paint.setShadowLayer(nyTs * 0.075f, nyTs * 0.04f, nyTs * 0.06f, 0xCC3A0808);
+                    canvas.drawText(NY_TEXT, i, i + 1, 0f, 0f, paint);
+                    paint.clearShadowLayer();
+                } else {
+                    // 极细的暗金描边，让字在酒红底上更立体
+                    paint.setShader(null);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(Math.max(1.1f, nyTs * 0.016f));
+                    paint.setColor(0x88FFE7A8);
+                    canvas.drawText(NY_TEXT, i, i + 1, 0f, 0f, paint);
+                }
+                canvas.restore();
+            }
+        }
         canvas.restore();
 
-        // 炮芯火花：暖色光晕 + 放射金线 + 白芯
-        float tipY = bottomY + mainL;
-        paint.setStyle(Paint.Style.FILL);
-        paint.setShader(glowShader);
-        canvas.drawCircle(topX, tipY, u * 0.52f, paint);
         paint.setShader(null);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        for (int k = 0; k < 8; k++) {
-            double a = Math.toRadians(k * 45.0 + 12.0);
-            float len = u * (k % 2 == 0 ? 0.36f : 0.24f);
-            float x1 = topX + (float) Math.cos(a) * u * 0.06f;
-            float y1 = tipY + (float) Math.sin(a) * u * 0.06f;
-            float x2 = topX + (float) Math.cos(a) * len;
-            float y2 = tipY + (float) Math.sin(a) * len;
-            paint.setStrokeWidth(Math.max(1.6f, u * 0.055f));
-            paint.setColor(k % 2 == 0 ? 0xFFFFE08A : 0xFFFFB347);
-            canvas.drawLine(x1, y1, x2, y2, paint);
-        }
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xCCFFFFFF);
-        canvas.drawCircle(topX, tipY, Math.max(1.8f, u * 0.075f), paint);
-    }
-
-    /** 一节鞭炮：从 startX 起沿 +x 方向延伸的红色圆筒，两端与中段有金色箍带。 */
-    private void drawCracker(Canvas canvas, float startX, float len, float wid) {
-        float r = wid * 0.36f;
-        float half = wid * 0.5f;
-
-        paint.setStyle(Paint.Style.FILL);
-        paint.setShader(bodyShader);
-        tmpRect.set(startX, -half, startX + len, half);
-        canvas.drawRoundRect(tmpRect, r, r, paint);
-
-        paint.setShader(bandShader);
-        float cap = wid * 0.22f;
-        float cr = wid * 0.2f;
-        tmpRect.set(startX, -half, startX + cap, half);
-        canvas.drawRoundRect(tmpRect, cr, cr, paint);
-        tmpRect.set(startX + len - cap, -half, startX + len, half);
-        canvas.drawRoundRect(tmpRect, cr, cr, paint);
-        float bw = len * 0.10f;
-        canvas.drawRect(startX + len * 0.24f, -half, startX + len * 0.24f + bw, half, paint);
-        canvas.drawRect(startX + len * 0.66f, -half, startX + len * 0.66f + bw, half, paint);
-        paint.setShader(null);
-
-        // 筒身高光
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(Math.max(1f, wid * 0.07f));
-        paint.setColor(0x55FFF5E6);
-        float hy = -wid * 0.27f;
-        canvas.drawLine(startX + wid * 0.34f, hy, startX + len - wid * 0.34f, hy, paint);
-        paint.setStyle(Paint.Style.FILL);
+        paint.setTextSkewX(0f);
+        paint.setLetterSpacing(0f);
     }
 
     // ================================================================ snowflake geometry

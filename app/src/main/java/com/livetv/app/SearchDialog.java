@@ -72,6 +72,12 @@ public class SearchDialog extends Dialog {
     private final ExecutorService vodPool = Executors.newFixedThreadPool(VOD_POOL_SIZE);
     /** 选中结果进入详情时只隐藏窗口（检索线程池与已加载结果保留），从详情返回列表时恢复到原搜索结果。 */
     private boolean closed = false;
+    /**
+     * 显式可见 / 隐藏状态：部分电视系统（Android 9 / API 28）在 Dialog.hide() 之后
+     * isShowing() 仍为 true，不能靠 isShowing() 判断弹窗是「显示中」还是「为进入详情而隐藏」。
+     */
+    private boolean visibleFlag = false;
+    private boolean hiddenForPick = false;
     private int lastPickedPos = 0;
     private int restorePos = -1;
 
@@ -249,7 +255,7 @@ public class SearchDialog extends Dialog {
         editText.setTextColor(AppTheme.ink());
         editText.setHintTextColor(AppTheme.c(0xFF657B93));
         editText.setHint("搜索影视，如 流浪地球、庆余年、lldq…");
-        editText.setTextSize(compact ? 16f : 18f);
+        Ui.textSize(editText, compact ? 16f : 18f);
         editText.setTypeface(Ui.font(c, 400));
         editText.setSingleLine(true);
         editText.setIncludeFontPadding(false);
@@ -324,7 +330,7 @@ public class SearchDialog extends Dialog {
             final int idx = i;
             TextView chip = new TextView(c);
             chip.setText(QUICK[i]);
-            chip.setTextSize(13.5f);
+            Ui.textSize(chip, 13.5f);
             chip.setTypeface(Ui.font(c, 500));
             chip.setIncludeFontPadding(false);
             chip.setSingleLine(true);
@@ -425,7 +431,7 @@ public class SearchDialog extends Dialog {
         emptyView = new TextView(c);
         emptyView.setTextColor(AppTheme.c(0xFF7F92AA));
         emptyView.setTypeface(Ui.font(c, 400));
-        emptyView.setTextSize(14f);
+        Ui.textSize(emptyView, 14f);
         emptyView.setIncludeFontPadding(false);
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setLineSpacing(Ui.dp(c, 6), 1f);
@@ -544,6 +550,8 @@ public class SearchDialog extends Dialog {
     @Override
     public void show() {
         closed = false;
+        visibleFlag = true;
+        hiddenForPick = false;
         super.show();
         final Window w = getWindow();
         if (w != null) {
@@ -599,6 +607,8 @@ public class SearchDialog extends Dialog {
     @Override
     public void dismiss() {
         closed = true;
+        visibleFlag = false;
+        hiddenForPick = false;
         cancelVodSearch();
         main.removeCallbacks(vodDebounce);
         try {
@@ -612,8 +622,11 @@ public class SearchDialog extends Dialog {
 
     /** 大屏选中结果后只隐藏窗口（检索线程池与已加载结果保留），返回时由 {@link #showAgainAtResult()} 恢复。 */
     private void hideForPick(int pos) {
+        if (closed) return;
         lastPickedPos = Math.max(0, pos);
         main.removeCallbacks(vodDebounce);
+        hiddenForPick = true;
+        visibleFlag = false;
         try {
             hide();
         } catch (Throwable ignored) {}
@@ -628,6 +641,16 @@ public class SearchDialog extends Dialog {
 
     public boolean isClosed() {
         return closed;
+    }
+
+    /** 当前是否因选中结果进入详情而隐藏（而非用户关闭）。 */
+    public boolean isHiddenForPick() {
+        return !closed && hiddenForPick;
+    }
+
+    /** 当前是否处于可见显示状态（不依赖各系统版本表现不一的 Dialog.isShowing()）。 */
+    public boolean isVisibleNow() {
+        return !closed && visibleFlag && !hiddenForPick;
     }
 
     // ------------------------------------------------------------------ query handling (vod only)
@@ -996,7 +1019,7 @@ public class SearchDialog extends Dialog {
             final String title = currentSuggestions.get(i);
             TextView chip = new TextView(c);
             chip.setText(title);
-            chip.setTextSize(13f);
+            Ui.textSize(chip, 13f);
             chip.setTypeface(Ui.font(c, 500));
             chip.setIncludeFontPadding(false);
             chip.setSingleLine(true);
@@ -1110,7 +1133,7 @@ public class SearchDialog extends Dialog {
         icon.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 11, c));
         icon.setTextColor(AppTheme.c(0xFF9BB9DF));
         icon.setTypeface(Ui.font(c, 700));
-        icon.setTextSize(15f);
+        Ui.textSize(icon, 15f);
         icon.setIncludeFontPadding(false);
         icon.setSingleLine(true);
         row.addView(icon, new LinearLayout.LayoutParams(Ui.dp(c, 38), Ui.dp(c, 38)));
@@ -1132,7 +1155,7 @@ public class SearchDialog extends Dialog {
         TextView tag = new TextView(c);
         tag.setTextColor(AppTheme.c(0xFF8BB0E5));
         tag.setTypeface(Ui.font(c, 500));
-        tag.setTextSize(11.5f);
+        Ui.textSize(tag, 11.5f);
         tag.setIncludeFontPadding(false);
         tag.setSingleLine(true);
         tag.setGravity(Gravity.CENTER);
@@ -1180,7 +1203,7 @@ public class SearchDialog extends Dialog {
             final VodHit hit = items.get(position);
             final VodItem it = hit.item;
             h.icon.setText(it.initial());
-            h.icon.setTextSize(15f);
+            Ui.textSize(h.icon, 15f);
             h.name.setText(it.name);
             StringBuilder sb = new StringBuilder();
             String meta = it.metaLine();

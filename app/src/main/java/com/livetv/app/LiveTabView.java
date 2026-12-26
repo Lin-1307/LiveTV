@@ -266,7 +266,7 @@ public class LiveTabView extends LinearLayout {
         logoBig.setGravity(Gravity.CENTER);
         logoBig.setTextColor(AppTheme.c(0xFFB3C7E5));
         logoBig.setTypeface(Ui.font(c, 700));
-        logoBig.setTextSize(50f);
+        Ui.textSize(logoBig, 50f);
         logoBig.setIncludeFontPadding(false);
         logoBig.setSingleLine(true);
         logoBig.setShadowLayer(18f, 0f, 0f, AppTheme.c(0x553BA6FF));
@@ -276,7 +276,7 @@ public class LiveTabView extends LinearLayout {
         placeholderTitle.setGravity(Gravity.CENTER);
         placeholderTitle.setTextColor(AppTheme.c(0xFFCBD5E1));
         placeholderTitle.setTypeface(Ui.font(c, 500));
-        placeholderTitle.setTextSize(15.5f);
+        Ui.textSize(placeholderTitle, 15.5f);
         placeholderTitle.setIncludeFontPadding(false);
         placeholderTitle.setSingleLine(true);
         placeholderTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -303,7 +303,7 @@ public class LiveTabView extends LinearLayout {
         placeholderSub.setGravity(Gravity.CENTER);
         placeholderSub.setTextColor(AppTheme.c(0xFF8B9EB5));
         placeholderSub.setTypeface(Ui.font(c, 400));
-        placeholderSub.setTextSize(12.5f);
+        Ui.textSize(placeholderSub, 12.5f);
         placeholderSub.setIncludeFontPadding(false);
         placeholderSub.setSingleLine(true);
         placeholderSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -326,7 +326,7 @@ public class LiveTabView extends LinearLayout {
         infoIcon.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 12, c));
         infoIcon.setTextColor(AppTheme.c(0xFF8BB0E0));
         infoIcon.setTypeface(Ui.font(c, 700));
-        infoIcon.setTextSize(16f);
+        Ui.textSize(infoIcon, 16f);
         infoIcon.setIncludeFontPadding(false);
         infoIcon.setSingleLine(true);
         infoBar.addView(infoIcon, new LinearLayout.LayoutParams(Ui.dp(c, 42), Ui.dp(c, 42)));
@@ -348,7 +348,7 @@ public class LiveTabView extends LinearLayout {
         infoTime = new TextView(c);
         infoTime.setTextColor(AppTheme.c(0xFFB0C1D6));
         infoTime.setTypeface(Ui.font(c, 500));
-        infoTime.setTextSize(13f);
+        Ui.textSize(infoTime, 13f);
         infoTime.setIncludeFontPadding(false);
         infoTime.setSingleLine(true);
         infoTime.setGravity(Gravity.CENTER);
@@ -362,7 +362,7 @@ public class LiveTabView extends LinearLayout {
         fullscreenBtn = new TextView(c);
         fullscreenBtn.setText("全屏");
         fullscreenBtn.setGravity(Gravity.CENTER);
-        fullscreenBtn.setTextSize(13f);
+        Ui.textSize(fullscreenBtn, 13f);
         fullscreenBtn.setTypeface(Ui.font(c, 600));
         fullscreenBtn.setIncludeFontPadding(false);
         fullscreenBtn.setSingleLine(true);
@@ -589,10 +589,10 @@ public class LiveTabView extends LinearLayout {
             return;
         }
         int len = ch.logo == null ? 0 : ch.logo.length();
-        infoIcon.setTextSize(len >= 4 ? 10.5f : (len == 3 ? 12.5f : 16f));
+        Ui.textSize(infoIcon, len >= 4 ? 10.5f : (len == 3 ? 12.5f : 16f));
         infoIcon.setText(ch.logo);
         infoName.setText(ch.name);
-        logoBig.setTextSize(len >= 4 ? 38f : (len == 3 ? 46f : 52f));
+        Ui.textSize(logoBig, len >= 4 ? 38f : (len == 3 ? 46f : 52f));
         logoBig.setText(ch.logo);
         placeholderTitle.setText(ch.name);
         placeholderSub.setText(ch.desc);
@@ -616,10 +616,10 @@ public class LiveTabView extends LinearLayout {
 
     private void showLoadingUi(Channel ch, int line, int total, String why) {
         int len = ch.logo == null ? 0 : ch.logo.length();
-        infoIcon.setTextSize(len >= 4 ? 10.5f : (len == 3 ? 12.5f : 16f));
+        Ui.textSize(infoIcon, len >= 4 ? 10.5f : (len == 3 ? 12.5f : 16f));
         infoIcon.setText(ch.logo);
         infoName.setText(ch.name);
-        logoBig.setTextSize(len >= 4 ? 38f : (len == 3 ? 46f : 52f));
+        Ui.textSize(logoBig, len >= 4 ? 38f : (len == 3 ? 46f : 52f));
         logoBig.setText(ch.logo);
         placeholder.setVisibility(VISIBLE);
         progress.setVisibility(VISIBLE);

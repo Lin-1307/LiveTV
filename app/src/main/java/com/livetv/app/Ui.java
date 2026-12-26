@@ -133,18 +133,26 @@ public final class Ui {
     }
 
     /**
-     * 电视端把所有 sp 文本统一放大（手机端恢复系统原始比例）。直接调整 DisplayMetrics.scaledDensity，
-     * 使 setTextSize(SP) / Ui.tv 全部生效；每次 Activity onCreate 与 onConfigurationChanged 都会重新计算，
-     * 旋转屏幕或切换分辨率后不累积、不丢失。
+     * 应用内实际生效的文字倍率：电视 / 大屏固定 1.2×（不叠乘系统字体缩放，避免系统 fontScale 偏大的
+     * 电视盒子上导航标签、弹窗文字被撑出屏幕）；手机（compact）跟随系统字体缩放。
      */
-    public static void applyTvFontScale(Context c) {
-        try {
-            DisplayMetrics dm = c.getResources().getDisplayMetrics();
-            float fontScale = c.getResources().getConfiguration().fontScale;
-            if (fontScale <= 0f) fontScale = 1f;
-            float target = dm.density * fontScale * (isCompact(c) ? 1f : TV_FONT_SCALE);
-            if (Math.abs(dm.scaledDensity - target) > 1e-3f) dm.scaledDensity = target;
-        } catch (Throwable ignored) {}
+    public static float textScale(Context c) {
+        if (!isCompact(c)) return TV_FONT_SCALE;
+        float fs = c.getResources().getConfiguration().fontScale;
+        return fs > 0.1f ? fs : 1f;
+    }
+
+    /**
+     * 把设计稿中的 sp 数值换算为实际像素。直接按 density × {@link #textScale} 计算并调用
+     * setTextSize(PX)，不依赖 DisplayMetrics.scaledDensity（高版本系统会忽略对它的改写）。
+     */
+    public static float spToPx(Context c, float sizeSp) {
+        return sizeSp * c.getResources().getDisplayMetrics().density * textScale(c);
+    }
+
+    /** 按应用统一文字倍率设置 TextView 字号；替代直接 setTextSize(SP)，电视端不会被系统字体缩放撑大。 */
+    public static void textSize(TextView t, float sizeSp) {
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, spToPx(t.getContext(), sizeSp));
     }
 
     /** True while the current configuration is portrait (narrower than tall). */
@@ -161,7 +169,7 @@ public final class Ui {
     }
 
     public static int sp(Context c, float v) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, c.getResources().getDisplayMetrics()));
+        return Math.round(spToPx(c, v));
     }
 
     public static Typeface font(Context c, int weight) {
@@ -296,7 +304,7 @@ public final class Ui {
     public static TextView tv(Context c, CharSequence text, float sizeSp, int color, int weight) {
         TextView t = new TextView(c);
         t.setText(text);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        textSize(t, sizeSp);
         t.setTextColor(color);
         t.setTypeface(font(c, weight));
         t.setIncludeFontPadding(false);

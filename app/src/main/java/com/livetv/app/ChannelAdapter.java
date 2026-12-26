@@ -90,7 +90,7 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.VH> {
         icon.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 12, c));
         icon.setTextColor(AppTheme.c(0xFF9BB9DF));
         icon.setTypeface(Ui.font(c, 700));
-        icon.setTextSize(16f);
+        Ui.textSize(icon, 16f);
         icon.setSingleLine(true);
         icon.setIncludeFontPadding(false);
         row.addView(icon, new LinearLayout.LayoutParams(Ui.dp(c, 42), Ui.dp(c, 42)));
@@ -132,7 +132,7 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.VH> {
         h.icon.setText(ch.logo);
         // shrink logo text for 3-4 character labels
         int len = ch.logo == null ? 0 : ch.logo.length();
-        h.icon.setTextSize(len >= 4 ? 11.5f : (len == 3 ? 13.5f : 16f));
+        Ui.textSize(h.icon, len >= 4 ? 11.5f : (len == 3 ? 13.5f : 16f));
         h.name.setText(ch.name);
         h.sub.setText(ch.desc);
         h.itemView.setSelected(position == selectedPos);

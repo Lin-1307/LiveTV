@@ -171,7 +171,6 @@ public class VodPlayerActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AppTheme.apply(this);
-        Ui.applyTvFontScale(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT >= 19) {
             getWindow().getDecorView().setSystemUiVisibility(
@@ -315,7 +314,6 @@ public class VodPlayerActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        Ui.applyTvFontScale(this);
         if (pal != null && PlayerPalette.resolve(this) != pal) {
             // 跟随系统切换深 / 浅色：重建播放器界面整体换肤，保留当前集与播放进度
             recreate();
@@ -679,7 +677,7 @@ public class VodPlayerActivity extends Activity {
         speedBtn.setText("倍速 " + speedLabel(playbackSpeed));
         speedBtn.setTextColor(pal.pillText);
         speedBtn.setTypeface(Ui.font(this, 600));
-        speedBtn.setTextSize(13.5f);
+        Ui.textSize(speedBtn, 13.5f);
         speedBtn.setIncludeFontPadding(false);
         speedBtn.setSingleLine(true);
         speedBtn.setGravity(Gravity.CENTER);
@@ -694,12 +692,12 @@ public class VodPlayerActivity extends Activity {
         slp.rightMargin = Ui.dp(this, 8);
         infoRow.addView(speedBtn, slp);
 
-        // 清晰度：显示当前档位，点击 / 菜单键打开选择框（多档时默认最高档）
+        // 清晰度：显示当前实际清晰度（如「清晰度 1080P」），点击 / 菜单键打开选择框（多档时默认最高档）
         qualityBtn = new TextView(this);
-        qualityBtn.setText("清晰度");
+        qualityBtn.setText("清晰度 自动");
         qualityBtn.setTextColor(pal.pillText);
         qualityBtn.setTypeface(Ui.font(this, 600));
-        qualityBtn.setTextSize(13.5f);
+        Ui.textSize(qualityBtn, 13.5f);
         qualityBtn.setIncludeFontPadding(false);
         qualityBtn.setSingleLine(true);
         qualityBtn.setGravity(Gravity.CENTER);
@@ -912,7 +910,16 @@ public class VodPlayerActivity extends Activity {
 
     private void clearTvFocus() {
         View f = getCurrentFocus();
-        if (f != null) f.clearFocus();
+        if (f == null) return;
+        // clearFocus() 会自动把焦点重新分配给同一层级里第一个可聚焦控件（又落回「倍速」按钮），
+        // 这里先临时屏蔽底栏的焦点可达性，确保焦点真正回到画面上，返回键 / ↑ 才能退出底栏。
+        if (bottomBar != null) {
+            bottomBar.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        }
+        f.clearFocus();
+        if (bottomBar != null && !compact) {
+            bottomBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        }
     }
 
     /** Offsets the control bars / episode sheet by the system-bar + cutout safe insets. */
@@ -1625,7 +1632,7 @@ public class VodPlayerActivity extends Activity {
     private void resetQuality() {
         qualityPick = 0;
         qualityPinned = false;
-        if (qualityBtn != null) qualityBtn.setText("清晰度");
+        if (qualityBtn != null) qualityBtn.setText("清晰度 自动");
     }
 
     /** 每 500ms 跟随播放器轨道刷新清晰度标签；尚未手动选择时把多档清晰度默认固定到最高档。 */
@@ -1635,26 +1642,36 @@ public class VodPlayerActivity extends Activity {
             java.util.List<VideoQuality.Option> opts = VideoQuality.options(player);
             if (opts.size() > 1) qualityPinned = VideoQuality.apply(player, opts.get(0).height);
         }
-        int h = VideoQuality.selectedHeight(player);
-        if (h > 0 && qualityBtn != null) {
-            String label = VideoQuality.label(h);
-            if (!label.contentEquals(qualityBtn.getText())) qualityBtn.setText(label);
+        if (qualityBtn != null) {
+            // 优先用已选视频轨道，其次用解码输出尺寸：始终把当前清晰度显示在底栏按钮上
+            int[] sz = VideoQuality.selectedSize(player);
+            String text = sz[1] > 0 ? "清晰度 " + VideoQuality.label(sz[0], sz[1]) : "清晰度 自动";
+            if (!text.contentEquals(qualityBtn.getText())) qualityBtn.setText(text);
         }
     }
 
     private void showQualityDialog() {
         if (player == null) return;
         final java.util.List<VideoQuality.Option> opts = VideoQuality.options(player);
+        final int[] sz = VideoQuality.selectedSize(player);
         if (opts.size() <= 1) {
-            toast(opts.isEmpty() ? "当前视频暂无可选清晰度" : "当前视频仅提供 " + opts.get(0).label + " 一档清晰度");
+            if (opts.isEmpty()) {
+                toast(sz[1] > 0 ? "当前视频清晰度：" + VideoQuality.detailLabel(sz[0], sz[1]) : "当前视频暂无可选清晰度");
+            } else {
+                VideoQuality.Option o = opts.get(0);
+                int w = o.width > 0 ? o.width : (o.height == sz[1] ? sz[0] : 0);
+                toast("当前视频仅提供 " + VideoQuality.detailLabel(w, o.height) + " 一档清晰度");
+            }
             return;
         }
-        int cur = qualityPick > 0 ? qualityPick : VideoQuality.selectedHeight(player);
+        int curH = sz[1] > 0 ? sz[1] : qualityPick;
         int checked = 0;
         String[] labels = new String[opts.size()];
         for (int i = 0; i < opts.size(); i++) {
-            labels[i] = opts.get(i).label + (i == 0 ? "（最高）" : "");
-            if (opts.get(i).height == cur) checked = i;
+            VideoQuality.Option o = opts.get(i);
+            int w = o.width > 0 ? o.width : (o.height == curH ? sz[0] : 0);
+            labels[i] = VideoQuality.detailLabel(w, o.height) + (i == 0 ? "（最高）" : "");
+            if (o.height == curH) checked = i;
         }
         AppDialog.singleChoice(this, "视频清晰度", labels, checked, new AppDialog.OnChoice() {
             @Override
@@ -1663,7 +1680,10 @@ public class VodPlayerActivity extends Activity {
                 VideoQuality.Option o = opts.get(which);
                 qualityPick = o.height;
                 qualityPinned = true;
-                if (VideoQuality.apply(player, o.height)) toast("已切换到 " + o.label);
+                if (VideoQuality.apply(player, o.height)) {
+                    int w = o.width > 0 ? o.width : (o.height == sz[1] ? sz[0] : 0);
+                    toast("已切换到 " + VideoQuality.detailLabel(w, o.height));
+                }
             }
         });
     }
@@ -1930,7 +1950,7 @@ public class VodPlayerActivity extends Activity {
             Context c = parent.getContext();
             TextView chip = new TextView(c);
             chip.setGravity(Gravity.CENTER);
-            chip.setTextSize(13f);
+            Ui.textSize(chip, 13f);
             chip.setIncludeFontPadding(false);
             chip.setSingleLine(true);
             chip.setEllipsize(TextUtils.TruncateAt.END);

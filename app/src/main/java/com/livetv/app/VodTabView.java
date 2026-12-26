@@ -273,7 +273,7 @@ public class VodTabView extends FrameLayout {
     private int lastOpenedPos = 0;
     /** 当前详情是否由搜索结果打开：返回列表时优先恢复搜索结果弹窗（结果保持原样）。 */
     private boolean detailFromSearch = false;
-    /** 2027 新年主题：背景装饰层（海报字「2027」/ 竖排「羊年」/ 两串鞭炮 / 飘雪；其他主题为 null）。 */
+    /** 2027 新年主题：背景装饰层（海报字「2027」/ 毛笔「新年快乐」/ 飘雪；其他主题为 null）。 */
     private SnowfallView snowView;
 
     private final Runnable clockTick = new Runnable() {
@@ -295,7 +295,7 @@ public class VodTabView extends FrameLayout {
         backdrop = VodTheme.backdrop();
         setBackground(backdrop);
         if (AppTheme.festive()) {
-            // 2027 新年主题：背景装饰层（海报字「2027」/ 竖排「羊年」/ 两串鞭炮 / 飘雪），
+            // 2027 新年主题：背景装饰层（海报字「2027」/ 毛笔「新年快乐」/ 飘雪），
             // 位于所有内容下方，不拦截焦点与触摸；不再使用方框徽章
             snowView = new SnowfallView(c);
             addView(snowView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -580,7 +580,7 @@ public class VodTabView extends FrameLayout {
 
         logoView = new TextView(c);
         logoView.setText(VodTheme.logo(c));
-        logoView.setTextSize(20f);
+        Ui.textSize(logoView, 20f);
         logoView.setTypeface(Ui.font(c, 800));
         logoView.setIncludeFontPadding(false);
         logoView.setSingleLine(true);
@@ -618,7 +618,7 @@ public class VodTabView extends FrameLayout {
 
         refreshChip = new TextView(c);
         refreshChip.setText("刷新");
-        refreshChip.setTextSize(12.5f);
+        Ui.textSize(refreshChip, 12.5f);
         refreshChip.setTypeface(Ui.font(c, 500));
         refreshChip.setIncludeFontPadding(false);
         refreshChip.setSingleLine(true);
@@ -638,7 +638,7 @@ public class VodTabView extends FrameLayout {
 
         searchChip = new TextView(c);
         searchChip.setText("搜索");
-        searchChip.setTextSize(12.5f);
+        Ui.textSize(searchChip, 12.5f);
         searchChip.setTypeface(Ui.font(c, 500));
         searchChip.setIncludeFontPadding(false);
         searchChip.setSingleLine(true);
@@ -741,7 +741,7 @@ public class VodTabView extends FrameLayout {
 
         stateIcon = new TextView(c);
         stateIcon.setText("📡");
-        stateIcon.setTextSize(48f);
+        Ui.textSize(stateIcon, 48f);
         stateIcon.setGravity(Gravity.CENTER);
         stateIcon.setIncludeFontPadding(false);
         stateIcon.setAlpha(0.5f);
@@ -920,7 +920,7 @@ public class VodTabView extends FrameLayout {
         for (int i = 0; i < keys.length; i++) {
             TextView k = new TextView(c);
             k.setText(keys[i]);
-            k.setTextSize(11f);
+            Ui.textSize(k, 11f);
             k.setTextColor(VodTheme.KEY_TEXT);
             k.setTypeface(Ui.font(c, 500));
             k.setIncludeFontPadding(false);
@@ -945,7 +945,7 @@ public class VodTabView extends FrameLayout {
     /** HTML .btn / .btn.primary: accent filled for primary, panel2 for the rest, focus ring + scale. */
     private TextView makeButton(Context c, boolean primary) {
         TextView b = new TextView(c);
-        b.setTextSize(13f);
+        Ui.textSize(b, 13f);
         b.setTypeface(Ui.font(c, primary ? 700 : 500));
         b.setIncludeFontPadding(false);
         b.setSingleLine(true);
@@ -965,7 +965,7 @@ public class VodTabView extends FrameLayout {
     private TextView makePill(Context c, String text, boolean focusable) {
         TextView t = new TextView(c);
         t.setText(text);
-        t.setTextSize(13f);
+        Ui.textSize(t, 13f);
         t.setTypeface(Ui.font(c, 500));
         t.setIncludeFontPadding(false);
         t.setSingleLine(true);
@@ -1047,7 +1047,7 @@ public class VodTabView extends FrameLayout {
         detailPosterLetter.setGravity(Gravity.CENTER);
         detailPosterLetter.setTextColor(AppTheme.c(0x8CBFD6F2));
         detailPosterLetter.setTypeface(Ui.font(c, 700));
-        detailPosterLetter.setTextSize(56f);
+        Ui.textSize(detailPosterLetter, 56f);
         detailPosterLetter.setIncludeFontPadding(false);
         posterBox.addView(detailPosterLetter, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -1187,14 +1187,14 @@ public class VodTabView extends FrameLayout {
         ilp.width = logoPx;
         ilp.height = logoPx;
         logoIcon.setLayoutParams(ilp);
-        logoView.setTextSize(compact ? 18f : 20f);
-        clockView.setTextSize(compact ? 12.5f : 14f);
+        Ui.textSize(logoView, compact ? 18f : 20f);
+        Ui.textSize(clockView, compact ? 12.5f : 14f);
         sourceChip.setPadding(chipH, chipV, chipH, chipV);
         refreshChip.setPadding(chipH, chipV, chipH, chipV);
         searchChip.setPadding(chipH, chipV, chipH, chipV);
-        sourceChipText.setTextSize(compact ? 12f : 13f);
-        refreshChip.setTextSize(compact ? 12f : 12.5f);
-        searchChip.setTextSize(compact ? 12f : 12.5f);
+        Ui.textSize(sourceChipText, compact ? 12f : 13f);
+        Ui.textSize(refreshChip, compact ? 12f : 12.5f);
+        Ui.textSize(searchChip, compact ? 12f : 12.5f);
 
         boolean stackedHeader = compact && Ui.isPortrait(c);
         if (stackedHeader) {
@@ -1243,7 +1243,7 @@ public class VodTabView extends FrameLayout {
         if (footerBar != null) footerBar.setPadding(side + insetLeft, Ui.dp(c, compact ? 6 : 10), side + insetRight, Ui.dp(c, compact ? 6 : 10) + insetBottom);
         for (View h : kbdHints) h.setVisibility(compact ? View.GONE : View.VISIBLE);
         if (footerHealth != null) {
-            footerHealth.setTextSize(compact ? 11f : 12f);
+            Ui.textSize(footerHealth, compact ? 11f : 12f);
             footerHealth.setSingleLine(compact);
             footerHealth.setEllipsize(compact ? TextUtils.TruncateAt.END : null);
             LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
@@ -1310,7 +1310,7 @@ public class VodTabView extends FrameLayout {
         LinearLayout.LayoutParams dtrlp = (LinearLayout.LayoutParams) detailTitleRow.getLayoutParams();
         dtrlp.leftMargin = Ui.dp(c, compact ? 10 : 16);
         detailTitleRow.setLayoutParams(dtrlp);
-        detailTitle.setTextSize(compact ? 17f : 21f);
+        Ui.textSize(detailTitle, compact ? 17f : 21f);
         detailTitle.setMaxLines(compact ? 2 : 1);
         LinearLayout.LayoutParams dtlp = (LinearLayout.LayoutParams) detailTitle.getLayoutParams();
         dtlp.rightMargin = Ui.dp(c, compact ? 8 : 10);
@@ -1361,7 +1361,7 @@ public class VodTabView extends FrameLayout {
             leftCol.setLayoutParams(llp);
             LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(pw, LayoutParams.WRAP_CONTENT);
             posterBox.setLayoutParams(pblp);
-            detailPosterLetter.setTextSize(portrait ? 40f : 32f);
+            Ui.textSize(detailPosterLetter, portrait ? 40f : 32f);
             LinearLayout.LayoutParams dslp = (LinearLayout.LayoutParams) detailSource.getLayoutParams();
             dslp.topMargin = Ui.dp(c, 6);
             detailSource.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1414,7 +1414,7 @@ public class VodTabView extends FrameLayout {
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(Ui.dp(c, 196), LayoutParams.MATCH_PARENT);
             leftCol.setLayoutParams(llp);
             posterBox.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(c, 196), LayoutParams.WRAP_CONTENT));
-            detailPosterLetter.setTextSize(56f);
+            Ui.textSize(detailPosterLetter, 56f);
             LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             dslp.topMargin = Ui.dp(c, 12);
             detailSource.setGravity(Gravity.START);
@@ -1846,7 +1846,7 @@ public class VodTabView extends FrameLayout {
         Context c = getContext();
         TextView pill = new TextView(c);
         pill.setText(label);
-        pill.setTextSize(14f);
+        Ui.textSize(pill, 14f);
         pill.setTypeface(Ui.font(c, 500));
         pill.setIncludeFontPadding(false);
         pill.setSingleLine(true);
@@ -2298,7 +2298,7 @@ public class VodTabView extends FrameLayout {
             stateProgress.setVisibility(View.VISIBLE);
             stateIcon.setVisibility(View.GONE);
             stateTitle.setVisibility(View.GONE);
-            stateText.setTextSize(14f);
+            Ui.textSize(stateText, 14f);
             stateText.setTextColor(VodTheme.MUTED);
             stateText.setText("正在加载片库，请稍候…");
             stateBtnRow.setVisibility(View.GONE);
@@ -2308,7 +2308,7 @@ public class VodTabView extends FrameLayout {
             stateTitle.setVisibility(View.VISIBLE);
             stateTitle.setText("加载失败 · " + (source == null ? "影视" : source.name));
             String detail = lastError == null || lastError.isEmpty() ? "无法连接该采集源" : lastError;
-            stateText.setTextSize(13f);
+            Ui.textSize(stateText, 13f);
             stateText.setTextColor(VodTheme.MUTED);
             stateText.setText(detail + "\n可重试、切换其他采集源，或在下方一键导入新的热门接口。");
             stateBtnRow.setVisibility(View.VISIBLE);
@@ -2320,7 +2320,7 @@ public class VodTabView extends FrameLayout {
             stateIcon.setVisibility(View.VISIBLE);
             stateTitle.setVisibility(View.VISIBLE);
             stateTitle.setText("还没有可用接口源");
-            stateText.setTextSize(13f);
+            Ui.textSize(stateText, 13f);
             stateText.setTextColor(VodTheme.MUTED);
             stateText.setText(HINT_EMPTY_DESC);
             stateBtnRow.setVisibility(View.VISIBLE);
@@ -2502,8 +2502,8 @@ public class VodTabView extends FrameLayout {
         }
         loadingMore = true;
         loadMoreError = null;
-        rebuildRows();
-        if (!fromScroll) refocusRowQuietly(loadMoreAnchorRow);
+        // 只追加「正在加载」页脚，不做整表 notifyDataSetChanged：保留当前聚焦卡片（电视端按 ↓ 翻页时焦点不再跳回状态栏）
+        appendFooterRow();
         final int token = browseToken;
         final int nextPage = page + 1;
         final VodSource src = source;
@@ -2527,18 +2527,25 @@ public class VodTabView extends FrameLayout {
                         loadingMore = false;
                         if (fp == null) {
                             loadMoreError = fErr == null ? "网络错误" : fErr;
-                            rebuildRows();
+                            int footIdx = footerRowIndex();
+                            if (footIdx < 0) appendFooterRow();
+                            else gridAdapter.notifyItemChanged(footIdx);
                             if (!fromScroll) focusFooterRow();
                             return;
                         }
                         int fromShown = loadMoreFromShown;
+                        int baseIndex = items.size();
                         items.addAll(fp.items);
                         PinyinUtil.recordAll(fp.items);
                         page = nextPage;
                         pageCount = Math.max(page, fp.pageCount);
                         if (fp.items.isEmpty()) page = pageCount; // avoid endless empty pages
                         loadMoreError = null;
-                        rebuildRows();
+                        // 增量更新：移除页脚 + 追加新卡片（不整表刷新，保持当前焦点与滚动位置）
+                        removeFooterRow();
+                        int added = appendMainRows(baseIndex, fp.items);
+                        if (added > 0) gridAdapter.notifyItemRangeInserted(rows.size() - added, added);
+                        updateMainHeaderRow();
                         refreshHeader();
                         if (fromScroll) {
                             // page appended below the current viewport: stay at the user's scroll position
@@ -2932,6 +2939,63 @@ public class VodTabView extends FrameLayout {
             buildMainRows();
         }
         gridAdapter.notifyDataSetChanged();
+    }
+
+    /** 当前 rows 中页脚行（加载中 / 加载失败重试）的下标；不存在返回 -1。 */
+    private int footerRowIndex() {
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            if (rows.get(i).type == ROW_FOOTER) return i;
+        }
+        return -1;
+    }
+
+    /** 翻页开始：只在末尾追加一行页脚（增量通知，不重建整表、不丢焦点）。 */
+    private void appendFooterRow() {
+        if (footerRowIndex() >= 0) return;
+        rows.add(new Row(ROW_FOOTER));
+        gridAdapter.notifyItemInserted(rows.size() - 1);
+    }
+
+    /** 翻页成功：移除页脚行并返回其原下标；不存在返回 -1。 */
+    private int removeFooterRow() {
+        int idx = footerRowIndex();
+        if (idx < 0) return -1;
+        rows.remove(idx);
+        gridAdapter.notifyItemRemoved(idx);
+        return idx;
+    }
+
+    /** 翻页成功：把新一页里的可用影片追加为卡片行（与 {@link #buildMainRows()} 的过滤规则一致）。 */
+    private int appendMainRows(int baseIndex, List<VodItem> list) {
+        if (list == null || list.isEmpty()) return 0;
+        int mp = mainShownCount();
+        int added = 0;
+        for (int i = 0; i < list.size(); i++) {
+            VodItem it = list.get(i);
+            if (itemStatus(it) == VodTheme.STATUS_BAD && !showDead) continue;
+            Row r = new Row(ROW_CARD);
+            r.item = it;
+            r.itemPos = baseIndex + i;
+            r.mainPos = mp++;
+            rows.add(r);
+            added++;
+        }
+        return added;
+    }
+
+    /** 翻页成功：刷新列表头部的标题 / 数量 / 不可用计数，不改变头部控件焦点。 */
+    private void updateMainHeaderRow() {
+        int dead = 0;
+        for (VodItem it : items) if (itemStatus(it) == VodTheme.STATUS_BAD) dead++;
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            if (r.type != ROW_HEAD_MAIN) continue;
+            r.title = mainTitleText();
+            r.count = mainCountText();
+            r.deadCount = dead;
+            gridAdapter.notifyItemChanged(i);
+            return;
+        }
     }
 
     /** 历史标签页：观看历史 / 继续观看只在这里出现，不再混入推荐 / 分类网格。 */
@@ -3774,7 +3838,7 @@ public class VodTabView extends FrameLayout {
             TextView chip = new TextView(c);
             String label = (g.from.isEmpty() ? "线路 " + (gi + 1) : g.from) + " · " + (g.direct ? "直连" : "解析") + " · " + g.eps.size() + " 集";
             chip.setText(label);
-            chip.setTextSize(12.5f);
+            Ui.textSize(chip, 12.5f);
             chip.setTypeface(Ui.font(c, 500));
             chip.setIncludeFontPadding(false);
             chip.setSingleLine(true);
@@ -3849,7 +3913,7 @@ public class VodTabView extends FrameLayout {
             epLabel.setBackground(null);
             epLabel.setPadding(0, 0, 0, 0);
             epLabel.setTextColor(AppTheme.c(0xFF8BB0E5));
-            epLabel.setTextSize(13f);
+            Ui.textSize(epLabel, 13f);
             epLabel.setText("选集 · 共 " + epItems.size() + " 集 · 按 OK 播放，BACK 返回");
             epLoadingBox.setVisibility(View.GONE);
             epGrid.setVisibility(View.VISIBLE);
@@ -3870,7 +3934,7 @@ public class VodTabView extends FrameLayout {
         epLabel.setFocusable(retry);
         epLabel.setClickable(retry);
         epLabel.setTextColor(AppTheme.c(0xFF9BB9DF));
-        epLabel.setTextSize(13f);
+        Ui.textSize(epLabel, 13f);
         epLabel.setPadding(Ui.dp(getContext(), 14), Ui.dp(getContext(), 8), Ui.dp(getContext(), 14), Ui.dp(getContext(), 8));
         epLabel.setBackground(retry ? Ui.chipBg(getContext()) : null);
         epLabel.setText(msg);
@@ -4143,7 +4207,7 @@ public class VodTabView extends FrameLayout {
             if (viewType == ROW_HINT) {
                 TextView hint = new TextView(c);
                 hint.setGravity(Gravity.CENTER);
-                hint.setTextSize(13f);
+                Ui.textSize(hint, 13f);
                 hint.setTypeface(Ui.font(c, 400));
                 hint.setTextColor(VodTheme.MUTED);
                 hint.setIncludeFontPadding(false);
@@ -4175,7 +4239,7 @@ public class VodTabView extends FrameLayout {
 
             final TextView footer = new TextView(c);
             footer.setGravity(Gravity.CENTER_VERTICAL);
-            footer.setTextSize(12.5f);
+            Ui.textSize(footer, 12.5f);
             footer.setTypeface(Ui.font(c, 500));
             footer.setIncludeFontPadding(false);
             footer.setSingleLine(true);
@@ -4340,7 +4404,7 @@ public class VodTabView extends FrameLayout {
         row.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1f));
 
         TextView toggle = new TextView(c);
-        toggle.setTextSize(12.5f);
+        Ui.textSize(toggle, 12.5f);
         toggle.setTypeface(Ui.font(c, 500));
         toggle.setIncludeFontPadding(false);
         toggle.setSingleLine(true);
@@ -4436,7 +4500,7 @@ public class VodTabView extends FrameLayout {
             letter.setGravity(Gravity.CENTER);
             letter.setTextColor(AppTheme.c(0x2EFFFFFF));
             letter.setTypeface(Ui.font(c, 800));
-            letter.setTextSize(38f);
+            Ui.textSize(letter, 38f);
             letter.setIncludeFontPadding(false);
             addView(letter, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -4459,7 +4523,7 @@ public class VodTabView extends FrameLayout {
             meta.addView(sub, slp);
 
             badge = new TextView(c);
-            badge.setTextSize(10f);
+            Ui.textSize(badge, 10f);
             badge.setTypeface(Ui.font(c, 700));
             badge.setIncludeFontPadding(false);
             badge.setSingleLine(true);
@@ -4526,7 +4590,7 @@ public class VodTabView extends FrameLayout {
             row.addView(cur, curlp);
 
             TextView badge = new TextView(c);
-            badge.setTextSize(10f);
+            Ui.textSize(badge, 10f);
             badge.setTypeface(Ui.font(c, 700));
             badge.setIncludeFontPadding(false);
             badge.setSingleLine(true);
@@ -4609,7 +4673,7 @@ public class VodTabView extends FrameLayout {
             Context c = parent.getContext();
             TextView chip = new TextView(c);
             chip.setGravity(Gravity.CENTER);
-            chip.setTextSize(13f);
+            Ui.textSize(chip, 13f);
             chip.setTypeface(Ui.font(c, 500));
             chip.setIncludeFontPadding(false);
             chip.setSingleLine(true);

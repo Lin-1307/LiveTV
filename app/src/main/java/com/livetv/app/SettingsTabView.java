@@ -295,7 +295,7 @@ public class SettingsTabView extends ScrollView {
         }
         if (subView != null) {
             subView.setText(compact ? "点击条目打开选项 · 直播 / 影视源管理" : "播放、解码与直播 / 影视源管理 · OK 打开选项，方向键左右快速切换");
-            subView.setTextSize(compact ? 12f : 13f);
+            Ui.textSize(subView, compact ? 12f : 13f);
         }
         int maxW = compact ? Ui.dp(c, 132) : Integer.MAX_VALUE;
         for (int i = 0; i < valueViews.size(); i++) {
@@ -556,9 +556,12 @@ public class SettingsTabView extends ScrollView {
             case AppUpdater.STATE_LATEST:
                 value = "已是最新";
                 break;
-            case AppUpdater.STATE_ERROR:
-                value = "重试";
+            case AppUpdater.STATE_ERROR: {
+                boolean resume = updater.canRetryDownload() && updater.getProgress() > 0;
+                value = resume ? "继续下载" : "重试";
+                accent = resume;
                 break;
+            }
             default:
                 value = "检查";
                 break;
@@ -584,6 +587,13 @@ public class SettingsTabView extends ScrollView {
             showUpdateDialog();
             return;
         }
+        if (st == AppUpdater.STATE_ERROR && updater.canRetryDownload()) {
+            // 下载中断后直接断点续传，不必重新检查更新
+            requestNotificationPermissionForUpdate();
+            updater.download();
+            refreshUpdateRow();
+            return;
+        }
         if (st == AppUpdater.STATE_DOWNLOADED) {
             updater.installDownloaded();
             refreshUpdateRow();
@@ -598,16 +608,19 @@ public class SettingsTabView extends ScrollView {
         Context c = getContext();
         if (c == null) return;
         final String ver = updater.getLatestVersion();
+        final int resumePct = updater.getProgress();
+        String action = resumePct > 0 ? "继续下载" : "下载并安装";
         String notes = prettyReleaseNotes(updater.getReleaseNotes());
         if (notes.isEmpty()) notes = "GitHub 已发布新版本，建议更新体验最新修复。";
         if (notes.length() > 2400) notes = notes.substring(0, 2400) + "…";
         String msg = "最新版本：v" + ver + "（当前 v" + appVersion() + "）"
                 + (updater.getApkSizeText().isEmpty() ? "" : " · 安装包 " + updater.getApkSizeText())
+                + (resumePct > 0 ? " · 已下载 " + resumePct + "%" : "")
                 + "\n\n更新内容\n" + notes
-                + "\n\n下载过程中支持息屏 / 退到后台继续下载：亮屏在前台时完成后自动拉起安装器，息屏或后台完成后点按通知即可安装。";
+                + "\n\n下载支持断点续传与息屏 / 后台继续：中断后再次下载会从已下载进度继续；亮屏在前台时完成后自动拉起安装器，息屏或后台完成后点按通知即可安装。";
         updateDialogVisible = true;
         try {
-            AppDialog d = AppDialog.message(c, "发现新版本 v" + ver, msg, "下载并安装", new Runnable() {
+            AppDialog d = AppDialog.message(c, "发现新版本 v" + ver, msg, action, new Runnable() {
                 @Override
                 public void run() {
                     requestNotificationPermissionForUpdate();
@@ -750,7 +763,7 @@ public class SettingsTabView extends ScrollView {
 
             valueView = new TextView(c);
             valueView.setTypeface(Ui.font(c, 500));
-            valueView.setTextSize(compact ? 13f : 14f);
+            Ui.textSize(valueView, compact ? 13f : 14f);
             valueView.setIncludeFontPadding(false);
             valueView.setSingleLine(true);
             valueView.setGravity(Gravity.CENTER);
@@ -799,11 +812,11 @@ public class SettingsTabView extends ScrollView {
                 valueView.setBackground(null);
                 valueView.setPadding(0, 0, 0, 0);
                 valueView.setTextColor(AppTheme.c(0xFF7F92AA));
-                valueView.setTextSize(compact ? 12.5f : 13.5f);
+                Ui.textSize(valueView, compact ? 12.5f : 13.5f);
             } else {
                 valueView.setBackground(Ui.round(AppTheme.c(0xFF1E2530), 16, getContext()));
                 valueView.setTextColor(highlight ? AppTheme.c(0xFF8BB0E5) : AppTheme.c(0xFF9AA9BC));
-                valueView.setTextSize(compact ? 13f : 14f);
+                Ui.textSize(valueView, compact ? 13f : 14f);
             }
         }
 
