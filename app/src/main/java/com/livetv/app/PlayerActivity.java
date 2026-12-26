@@ -88,6 +88,7 @@ public class PlayerActivity extends Activity {
     private boolean scrubbing = false;
     private int scrubDir = 0;
     private long scrubTargetMs = 0;
+    private long scrubStartPosMs = 0;
     private long scrubStartWall = 0;
     private long scrubDurationMs = 0;
 
@@ -164,11 +165,11 @@ public class PlayerActivity extends Activity {
                 return;
             }
             long held = Math.max(0L, SystemClock.uptimeMillis() - scrubStartWall);
-            // 每 80ms 一步：刚按住约 20 倍速，按住越久步进越大（每步上限 24 秒），与影视点播一致
-            long step = Math.min(24000L, 1600L + held * 2L);
-            scrubTargetMs = Math.max(0L, Math.min(dur, scrubTargetMs + scrubDir * step));
+            // 速度随按住时长线性增长：目标位置 = 起点 + ∫v(t)dt（ScrubCurve）
+            long delta = (long) ScrubCurve.distanceMs(held);
+            scrubTargetMs = Math.max(0L, Math.min(dur, scrubStartPosMs + scrubDir * delta));
             renderScrubUi(dur);
-            handler.postDelayed(this, 80L);
+            handler.postDelayed(this, ScrubCurve.TICK_MS);
         }
     };
 
@@ -299,10 +300,13 @@ public class PlayerActivity extends Activity {
             controller = new PlayerController(this, playerView, controllerListener);
             playerView.setShutterBackgroundColor(pal.backdrop);
             controller.setPlaybackSpeed(liveSpeed);
+            resetQuality();
+            state = PlayerController.State.IDLE;
+            controller.play(channel);
+        } else {
+            // 锁屏 / 切后台期间播放器一直保留（缓冲也在后台继续），解锁回来直接续播，不再重新连接
+            controller.resumeFromSuspend();
         }
-        resetQuality();
-        state = PlayerController.State.IDLE;
-        controller.play(channel);
         showInfo(true);
     }
 
@@ -329,10 +333,20 @@ public class PlayerActivity extends Activity {
         numberBox.setVisibility(View.GONE);
         if (phoneGestures != null) phoneGestures.dismiss();
         if (controller != null) {
+            // 只暂停输出，保留播放器与已缓冲数据；真正释放放到 onDestroy
+            controller.suspendPlayback();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        if (controller != null) {
             controller.release();
             controller = null;
         }
-        super.onPause();
+        super.onDestroy();
     }
 
     // ------------------------------------------------------------------ UI
@@ -1224,7 +1238,8 @@ public class PlayerActivity extends Activity {
         if (dur <= 0) return;
         scrubbing = true;
         scrubDir = dir;
-        scrubTargetMs = Math.max(0L, Math.min(dur, pos));
+        scrubStartPosMs = Math.max(0L, Math.min(dur, pos));
+        scrubTargetMs = scrubStartPosMs;
         scrubDurationMs = dur;
         scrubStartWall = SystemClock.uptimeMillis();
         try {
@@ -1235,14 +1250,16 @@ public class PlayerActivity extends Activity {
         loadingSpinner.setVisibility(View.GONE);
         renderScrubUi(dur);
         handler.removeCallbacks(scrubTick);
-        handler.postDelayed(scrubTick, 60L);
+        handler.postDelayed(scrubTick, ScrubCurve.TICK_MS);
     }
 
     private void renderScrubUi(long dur) {
         if (loadingText == null) return;
+        long held = Math.max(0L, SystemClock.uptimeMillis() - scrubStartWall);
         loadingBox.setVisibility(View.VISIBLE);
         loadingSpinner.setVisibility(View.GONE);
-        loadingText.setText((scrubDir < 0 ? "快退  " : "快进  ") + fmt(scrubTargetMs) + "\n松开播放");
+        loadingText.setText((scrubDir < 0 ? "快退  " : "快进  ") + fmt(scrubTargetMs)
+                + "  " + ScrubCurve.speedLabel(held) + "\n松开播放");
     }
 
     /** 松开按键：跳到目标位置并继续播放；resume=false 仅取消状态（出错 / 退出 / 时长失效）。 */
@@ -1512,17 +1529,38 @@ public class PlayerActivity extends Activity {
                 return true;
             }
         }
-        // 电视端底栏焦点：← → 在「倍速 / 清晰度」间移动，OK 交给按钮打开选择框，↑ / 返回回到画面
+        // 电视端底栏焦点：← → 短按在「倍速 / 清晰度」间移动，长按快退 / 快进；OK 交给按钮打开选择框，↑ / 返回回到画面
         if (!compact && isBarFocused()) {
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                int dir = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (event.getRepeatCount() == 0) {
+                        if (!scrubbing) {
+                            pendingDir = dir;
+                            seekPending = true;
+                            handler.removeCallbacks(scrubStartRunnable);
+                            handler.postDelayed(scrubStartRunnable, ScrubCurve.START_DELAY_MS);
+                        }
+                    } else if (seekPending && !scrubbing && pendingDir == dir) {
+                        // 长按成立：底栏保持焦点，直接快退 / 快进
+                        beginScrub(dir);
+                    }
+                    return true;
+                }
+                if (event.getAction() == KeyEvent.ACTION_UP) {
+                    if (scrubbing && scrubDir == dir) {
+                        finishScrub(true);
+                    } else if (seekPending && pendingDir == dir) {
+                        seekPending = false;
+                        pendingDir = 0;
+                        handler.removeCallbacks(scrubStartRunnable);
+                        focusBarButton(dir < 0 ? speedBtn : qualityBtn);
+                    }
+                    return true;
+                }
+                return true;
+            }
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    focusBarButton(speedBtn);
-                    return true;
-                }
-                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    focusBarButton(qualityBtn);
-                    return true;
-                }
                 if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_BACK) {
                     clearTvFocus();
                     showInfo(true);

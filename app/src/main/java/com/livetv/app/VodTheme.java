@@ -433,11 +433,11 @@ final class VodTheme {
 
     // ------------------------------------------------------------------ text helpers
 
-    /** 云视界 wordmark: 云 white, 视界 one accent colour (matches the logo icon). */
+    /** 云视TV wordmark: 云 white, 视TV one accent colour (matches the logo icon). */
     static CharSequence logo(Context c) {
-        SpannableStringBuilder sb = new SpannableStringBuilder("云视界");
+        SpannableStringBuilder sb = new SpannableStringBuilder("云视TV");
         sb.setSpan(new ForegroundColorSpan(TEXT), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        sb.setSpan(new ForegroundColorSpan(ACCENT), 1, 3, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new ForegroundColorSpan(ACCENT), 1, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return sb;
     }
 

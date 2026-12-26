@@ -20,8 +20,8 @@ public final class PlayerFactory {
     public static DefaultHttpDataSource.Factory httpFactory() {
         return new DefaultHttpDataSource.Factory()
                 .setUserAgent(USER_AGENT)
-                .setConnectTimeoutMs(7000)
-                .setReadTimeoutMs(9000)
+                .setConnectTimeoutMs(6000)
+                .setReadTimeoutMs(8000)
                 .setAllowCrossProtocolRedirects(true);
     }
 

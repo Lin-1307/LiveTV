@@ -22,7 +22,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
-/** Shared visual language, taken from the reference 云视界 home design. */
+/** Shared visual language, taken from the reference 云视TV home design. */
 public final class Ui {
     private Ui() {}
 

@@ -3,6 +3,9 @@ package com.livetv.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.HashSet;
+import java.util.Set;
+
 /** Persistent playback preferences shown in 设置. */
 public class PlaybackPrefs {
     private static final String FILE = "livetv_settings";
@@ -14,6 +17,8 @@ public class PlaybackPrefs {
     private static final String K_LAST_TAB = "last_tab";
     private static final String K_SPEED = "play_speed";
     private static final String K_THEME = "player_theme";
+    /** 已记住"硬解会蓝屏 / 不出画面、必须软解"的直播线路（channelId|urlHash）。 */
+    private static final String K_SOFT_LINES = "soft_lines";
 
     /** 应用主题：跟随系统 / 深色（默认，保持原有观感）/ 浅色 / 2027新年主题（红金节庆）。 */
     public static final int THEME_SYSTEM = 0;
@@ -134,12 +139,38 @@ public class PlaybackPrefs {
     public int[] bufferProfile() {
         switch (getBuffer()) {
             case 0:
-                return new int[]{4000, 16000, 900, 1500};
+                // 快速起播：缓冲到 0.5s 立即起播，同时保留 2.5s 最低缓冲 / 20s 最大预读，避免刚起播就卡顿
+                return new int[]{2500, 20000, 500, 1000};
             case 2:
-                return new int[]{15000, 60000, 3000, 5000};
+                // 流畅优先：更深的预读缓冲（15s~90s），弱网 / 高峰时段更耐卡顿
+                return new int[]{15000, 90000, 1200, 2500};
             default:
-                return new int[]{8000, 35000, 1500, 2500};
+                // 标准（默认）：0.8s 即起播，最长预读 50s，兼顾起播速度与抗卡顿
+                return new int[]{8000, 50000, 800, 1500};
         }
+    }
+
+    /** 该直播线路之前用硬解出现过蓝屏 / 无画面，已记住下次直接用软解起播。 */
+    public boolean isSoftPreferred(String key) {
+        if (key == null || key.isEmpty()) return false;
+        Set<String> set = sp.getStringSet(K_SOFT_LINES, null);
+        return set != null && set.contains(key);
+    }
+
+    /** 记住一条必须软解的直播线路（最多保留 32 条，自动淘汰最旧的）。 */
+    public void markSoftPreferred(String key) {
+        if (key == null || key.isEmpty()) return;
+        Set<String> old = sp.getStringSet(K_SOFT_LINES, null);
+        java.util.List<String> items = new java.util.ArrayList<>();
+        if (old != null) items.addAll(old);
+        if (items.contains(key)) return;
+        items.add(key);
+        while (items.size() > 32) items.remove(0);
+        sp.edit().putStringSet(K_SOFT_LINES, new HashSet<>(items)).apply();
+    }
+
+    public void clearSoftPreferred() {
+        sp.edit().remove(K_SOFT_LINES).apply();
     }
 
     public void resetDefaults() {
@@ -150,6 +181,7 @@ public class PlaybackPrefs {
                 .remove(K_FAILOVER)
                 .remove(K_SPEED)
                 .remove(K_THEME)
+                .remove(K_SOFT_LINES)
                 .apply();
     }
 

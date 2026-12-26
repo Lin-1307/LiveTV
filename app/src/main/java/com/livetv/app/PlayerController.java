@@ -12,6 +12,7 @@ import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -45,10 +46,13 @@ public class PlayerController {
 
     private static final String TAG = "LiveTV";
     /** A line that has not started rendering within this window is treated as failed. */
-    private static final long LINE_TIMEOUT_MS = 10_000L;
-    private static final long WATCHDOG_STEP_MS = 2_000L;
-    /** Data buffered but still no decoded picture after this long → retry with software decoders. */
-    private static final long SOFTWARE_RETRY_AFTER_MS = 4_000L;
+    private static final long LINE_TIMEOUT_MS = 8_000L;
+    private static final long WATCHDOG_STEP_MS = 1_000L;
+    /**
+     * 已有缓冲数据（或播放器已 READY）但仍没有解出画面超过该时长 → 判定硬件解码器不出图
+     * （部分电视盒子会表现为蓝屏 / 无画面），自动换软解重试同一线路。
+     */
+    private static final long SOFTWARE_RETRY_AFTER_MS = 3_000L;
 
     private final Context appCtx;
     private final PlayerView playerView;
@@ -68,6 +72,8 @@ public class PlayerController {
     private int attemptToken = 0;
     private boolean firstFrameSeen = false;
     private boolean pausedByUser = false;
+    /** True while the host activity is in the background / screen locked: keep the player, stop output & auto-retry. */
+    private boolean suspended = false;
     private Runnable watchdog;
     /** True when the current player instance prefers software decoders (preference or fallback). */
     private boolean softwareForced = false;
@@ -87,7 +93,7 @@ public class PlayerController {
         this.playerListener = new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
-                if (released) return;
+                if (released || suspended) return;
                 Log.w(TAG, "playbackState=" + playbackState + " playWhenReady=" + (player != null && player.getPlayWhenReady())
                         + " isPlaying=" + (player != null && player.isPlaying()));
                 if (playbackState == Player.STATE_BUFFERING) {
@@ -105,7 +111,7 @@ public class PlayerController {
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
-                if (released) return;
+                if (released || suspended) return;
                 Log.w(TAG, "isPlaying=" + isPlaying + " state=" + state + " line=" + (lineIndex + 1));
                 if (isPlaying && !pausedByUser && state != State.PLAYING) {
                     notifyState(State.PLAYING, "");
@@ -114,13 +120,13 @@ public class PlayerController {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
-                if (released) return;
+                if (released || suspended) return;
                 String msg = error.getErrorCodeName();
                 if (error.getCause() != null && error.getCause().getMessage() != null) {
                     msg = msg + " · " + shorten(error.getCause().getMessage());
                 }
                 Log.w(TAG, "onPlayerError " + error.getErrorCodeName() + " : " + error.getMessage(), error);
-                handleFailure(msg);
+                handleFailure(msg, isDecoderError(error));
             }
         };
         this.analyticsListener = new AnalyticsListener() {
@@ -129,6 +135,28 @@ public class PlayerController {
                 firstFrameSeen = true;
                 Log.w(TAG, "first frame rendered (" + (softwareForced ? "software" : "hardware") + "), since start "
                         + (System.currentTimeMillis() - eventTime.realtimeMs) + "ms");
+                // 自动切软解后终于出画面：记住这条线路（部分盒子硬解会蓝屏 / 无画面），下次直接软解起播
+                if (softwareForced && !prefs.isSoftwareDecoder() && channel != null
+                        && lineIndex >= 0 && lineIndex < channel.urls.size()) {
+                    String key = softKey(channel, channel.urls.get(lineIndex));
+                    if (!prefs.isSoftPreferred(key)) {
+                        prefs.markSoftPreferred(key);
+                        Log.w(TAG, "remembered software-only line " + key + " (" + channel.name + ")");
+                    }
+                }
+            }
+
+            @Override
+            public void onVideoCodecError(EventTime eventTime, Exception codecError) {
+                Log.w(TAG, "video codec error: " + codecError + " sw=" + softwareForced
+                        + " tried=" + softwareTriedThisLine + " firstFrame=" + firstFrameSeen);
+                if (released || suspended) return;
+                if (!softwareForced && !softwareTriedThisLine) {
+                    // 硬解报错（部分设备表现为蓝屏 / 花屏）：先用软解重试同一线路，而不是直接换线路
+                    softwareTriedThisLine = true;
+                    rebuildPlayer(true);
+                    startCurrentLine("硬解异常，正在切换软解重试…");
+                }
             }
 
             @Override
@@ -194,11 +222,6 @@ public class PlayerController {
 
     public void play(Channel ch) {
         if (released || player == null) return;
-        if (ch != channel && softwareForced && !prefs.isSoftwareDecoder()) {
-            // The previous channel needed the software fallback; start the new one on hardware again.
-            rebuildPlayer(false);
-            state = State.IDLE;
-        }
         channel = ch;
         pausedByUser = false;
         lineIndex = 0;
@@ -207,7 +230,42 @@ public class PlayerController {
             notifyState(State.ERROR, "没有可用的直播线路");
             return;
         }
+        // 上一条线路需要自动软解，或本线路以前硬解蓝屏 / 无画面（已记住）：直接按需重建播放器，避免再蓝一次
+        boolean wantSoft = needsSoftware(ch, 0);
+        if (!prefs.isSoftwareDecoder() && softwareForced != wantSoft) {
+            rebuildPlayer(wantSoft);
+            state = State.IDLE;
+        }
         startCurrentLine(null);
+    }
+
+    private static String softKey(Channel ch, String url) {
+        return ch.id + "|" + (url == null ? 0 : url.hashCode());
+    }
+
+    private boolean needsSoftware(Channel ch, int line) {
+        return ch != null && line >= 0 && line < ch.urls.size()
+                && prefs.isSoftPreferred(softKey(ch, ch.urls.get(line)));
+    }
+
+    /** 解码相关错误：优先用软解重试同一线路（硬解在部分盒子上表现为蓝屏 / 花屏 / 解码失败）。 */
+    private static boolean isDecoderError(PlaybackException e) {
+        if (e == null) return false;
+        switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_DECODING_FAILED:
+            case PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED:
+            case PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES:
+            case PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED:
+            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED:
+            case PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED:
+                return true;
+            default:
+                break;
+        }
+        Throwable c = e.getCause();
+        if (c instanceof android.media.MediaCodec.CodecException) return true;
+        String m = String.valueOf(e.getMessage()).toLowerCase(java.util.Locale.ROOT);
+        return m.contains("decoder") || m.contains("codec") || m.contains("mediacodec");
     }
 
     private void startCurrentLine(String customDetail) {
@@ -218,6 +276,10 @@ public class PlayerController {
         if (lineIndex >= channel.urls.size()) lineIndex = channel.urls.size() - 1;
         final int token = ++attemptToken;
         String url = channel.urls.get(lineIndex);
+        if (!softwareForced && needsSoftware(channel, lineIndex)) {
+            // 备用线路以前硬解蓝屏 / 无画面：直接软解起播
+            rebuildPlayer(true);
+        }
         firstFrameSeen = false;
         Log.w(TAG, "--- start " + channel.name + " (" + channel.id + ") line " + (lineIndex + 1) + "/"
                 + channel.urls.size() + (softwareForced ? " [software]" : " [hardware]") + " : " + url);
@@ -230,13 +292,14 @@ public class PlayerController {
             MediaSource source = hls.createMediaSource(MediaItem.fromUri(url));
             player.setMediaSource(source, true);
             player.prepare();
-            player.setPlayWhenReady(true);
+            // 后台 / 锁屏期间不自动出声，解锁回来直接恢复
+            player.setPlayWhenReady(!suspended);
         } catch (Throwable t) {
             Log.e(TAG, "startCurrentLine failed", t);
             handleFailure(t.getClass().getSimpleName());
             return;
         }
-        scheduleWatchdog(token);
+        if (!suspended) scheduleWatchdog(token);
     }
 
     private void cancelWatchdog() {
@@ -248,36 +311,54 @@ public class PlayerController {
 
     /** Polls the player while a line is starting; a line that never starts fails over automatically. */
     private void scheduleWatchdog(final int token) {
-        watchdog = new Runnable() {
+        Runnable runner = new Runnable() {
             int ticks = 0;
 
             @Override
             public void run() {
                 watchdog = null;
-                if (released || token != attemptToken || channel == null || player == null) return;
+                if (released || token != attemptToken || channel == null || player == null || suspended) return;
                 ticks++;
                 long now = System.currentTimeMillis();
+                boolean videoSelected = hasSelectedTrack(player, C.TRACK_TYPE_VIDEO);
+                boolean audioSelected = hasSelectedTrack(player, C.TRACK_TYPE_AUDIO);
+                int exoState = player.getPlaybackState();
                 Log.w(TAG, "watchdog tick=" + ticks + " ch=" + channel.id + " line=" + (lineIndex + 1)
-                        + " state=" + state + " exo=" + player.getPlaybackState()
+                        + " state=" + state + " exo=" + exoState
                         + " pwr=" + player.getPlayWhenReady() + " playing=" + player.isPlaying()
                         + " suppress=" + player.getPlaybackSuppressionReason()
                         + " dur=" + player.getDuration() + " pos=" + player.getCurrentPosition()
                         + " buf=" + player.getBufferedPosition()
-                        + " firstFrame=" + firstFrameSeen + " sw=" + softwareForced + " t=" + now);
-                if (state == State.PLAYING && firstFrameSeen) return;
+                        + " firstFrame=" + firstFrameSeen + " video=" + videoSelected + " audio=" + audioSelected
+                        + " sw=" + softwareForced + " t=" + now);
+                if (state == State.PLAYING) {
+                    if (firstFrameSeen) return;
+                    // 纯音频频道（广播 / 只有声音的线路）：本来就不会有视频帧，播放正常即不再判超时
+                    if (!videoSelected && audioSelected) return;
+                }
                 long elapsed = (long) ticks * WATCHDOG_STEP_MS;
-                boolean dataBuffered = player.getPlaybackState() == Player.STATE_BUFFERING
-                        && player.getBufferedPosition() > 0;
-                if (!softwareForced && !softwareTriedThisLine && dataBuffered
-                        && elapsed >= SOFTWARE_RETRY_AFTER_MS) {
-                    Log.w(TAG, "buffered data but no picture after " + elapsed
-                            + "ms with hardware decoder → retry line with software decoder");
+                // 硬件解码器"有数据却不出画面"时播放器可能已 READY（音频照常播放）而不是 BUFFERING，
+                // 某些电视盒子这时画面是蓝屏 / 黑屏；两种状态都要能触发软解重试。
+                boolean hasData = player.getBufferedPosition() > 0
+                        && (exoState == Player.STATE_BUFFERING || exoState == Player.STATE_READY);
+                if (!softwareForced && !softwareTriedThisLine && videoSelected && !firstFrameSeen
+                        && hasData && elapsed >= SOFTWARE_RETRY_AFTER_MS) {
+                    Log.w(TAG, "video track selected but no picture after " + elapsed
+                            + "ms with hardware decoder (exo=" + exoState
+                            + ", buf=" + player.getBufferedPosition()
+                            + ") → retry line with software decoder");
                     softwareTriedThisLine = true;
                     rebuildPlayer(true);
-                    startCurrentLine("硬件解码无画面，正在切换软解重试…");
+                    startCurrentLine("解码无画面，正在切换软解重试…");
                     return;
                 }
                 if (elapsed >= LINE_TIMEOUT_MS) {
+                    // 数据已经在下载但轨道信息 / 音视频轨还没就绪（慢源、首次解析较慢）：多给 4 秒，避免误判换线
+                    boolean dataFlowing = exoState == Player.STATE_BUFFERING && player.getBufferedPosition() > 0;
+                    if (dataFlowing && !softwareTriedThisLine && !videoSelected && elapsed < LINE_TIMEOUT_MS + 4_000L) {
+                        handler.postDelayed(this, WATCHDOG_STEP_MS);
+                        return;
+                    }
                     Log.w(TAG, "line timeout after " + elapsed + "ms → failover");
                     handleFailure("连接超时");
                     return;
@@ -285,24 +366,107 @@ public class PlayerController {
                 handler.postDelayed(this, WATCHDOG_STEP_MS);
             }
         };
-        handler.postDelayed(watchdog, WATCHDOG_STEP_MS);
+        cancelWatchdog();
+        watchdog = runner;
+        handler.postDelayed(runner, WATCHDOG_STEP_MS);
+    }
+
+    /** True when the player currently has a selected track of the given type (e.g. C.TRACK_TYPE_VIDEO). */
+    private static boolean hasSelectedTrack(Player p, int type) {
+        try {
+            Tracks tracks = p.getCurrentTracks();
+            return tracks != null && tracks.isTypeSelected(type);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private void handleFailure(String why) {
-        if (released) return;
+        handleFailure(why, false);
+    }
+
+    private void handleFailure(String why, boolean decoderError) {
+        if (released || suspended) return;
         pausedByUser = false;
         cancelWatchdog();
-        if (channel != null && prefs.isAutoFailover() && lineIndex + 1 < channel.urls.size()) {
-            lineIndex++;
-            softwareTriedThisLine = false;
-            notifyState(State.LOADING, "线路 " + lineIndex + " 不可用，正在切换备用线路 "
-                    + (lineIndex + 1) + "/" + channel.urls.size() + "…");
-            startCurrentLine(null);
-            return;
+        if (channel != null && lineIndex < channel.urls.size()) {
+            // 硬解报错 / 花屏：先用软解在同一线路重试一次（部分设备硬解坏流会直接抛解码错误）
+            if (decoderError && !softwareForced && !softwareTriedThisLine) {
+                Log.w(TAG, "decoder error (" + why + ") → retry same line with software decoder");
+                softwareTriedThisLine = true;
+                rebuildPlayer(true);
+                startCurrentLine("硬解异常，正在切换软解重试…");
+                return;
+            }
+            if (lineIndex + 1 < channel.urls.size() && prefs.isAutoFailover()) {
+                lineIndex++;
+                softwareTriedThisLine = false;
+                notifyState(State.LOADING, "线路 " + lineIndex + " 不可用，正在切换备用线路 "
+                        + (lineIndex + 1) + "/" + channel.urls.size() + "…");
+                startCurrentLine(null);
+                return;
+            }
         }
         String msg = "线路不可用";
         if (why != null && !why.isEmpty()) msg = why;
         notifyState(State.ERROR, msg);
+    }
+
+    /**
+     * 锁屏 / 退到后台：保留播放器与已缓冲数据，只停住输出并暂停看门狗与自动换线；
+     * 解锁 / 回到前台后调用 {@link #resumeFromSuspend()} 立即续播，不需要重新连接、重新缓冲。
+     */
+    public void suspendPlayback() {
+        if (released) return;
+        suspended = true;
+        cancelWatchdog();
+        if (player != null) {
+            try {
+                player.setPlayWhenReady(false);
+            } catch (Throwable t) {
+                Log.w(TAG, "suspend setPlayWhenReady failed", t);
+            }
+        }
+        Log.w(TAG, "suspended: state=" + state + " software=" + softwareForced);
+    }
+
+    /** 从锁屏 / 后台返回：沿用现有播放器与缓冲直接续播；若后台期间出错则自动重试当前频道。 */
+    public void resumeFromSuspend() {
+        if (released || player == null) return;
+        if (!suspended) return;
+        suspended = false;
+        if (channel == null) return;
+        if (player.getPlayerError() != null) {
+            Log.w(TAG, "resume from suspend: player error present → retry");
+            retry();
+            return;
+        }
+        if (pausedByUser) {
+            // 锁屏前就是用户手动暂停：保持暂停
+            try {
+                player.setPlayWhenReady(false);
+            } catch (Throwable ignored) {}
+            return;
+        }
+        try {
+            player.setPlayWhenReady(true);
+        } catch (Throwable t) {
+            Log.w(TAG, "resume setPlayWhenReady failed", t);
+        }
+        int exo = player.getPlaybackState();
+        if (state == State.LOADING) {
+            if (exo == Player.STATE_READY) {
+                notifyState(State.PLAYING, "");
+            } else {
+                // 后台期间已缓冲了一部分：继续看门狗，但重新计时
+                scheduleWatchdog(attemptToken);
+            }
+        } else if (state == State.PLAYING && exo != Player.STATE_READY) {
+            notifyState(State.LOADING, "缓冲中…");
+        }
+        Log.w(TAG, "resumed from suspend: state=" + state + " exo=" + exo
+                + " pos=" + player.getCurrentPosition() + " buf=" + player.getBufferedPosition()
+                + " software=" + softwareForced);
     }
 
     /** Stored playback speed applied to current and future player instances for live 3x hold. */

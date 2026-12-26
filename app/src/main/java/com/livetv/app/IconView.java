@@ -42,7 +42,7 @@ public class IconView extends View {
     public static final int REFRESH_VOD = 20;
     /** 检查更新：下载托盘 + 向下箭头 */
     public static final int UPDATE = 21;
-    /** 关于云视界：云朵 + 信息 i */
+    /** 关于云视TV：云朵 + 信息 i */
     public static final int ABOUT = 22;
 
     private final int icon;
@@ -367,7 +367,7 @@ public class IconView extends View {
                 break;
             }
             case ABOUT: {
-                // 关于云视界：云朵 + 信息 i
+                // 关于云视TV：云朵 + 信息 i
                 path.reset();
                 path.moveTo(7.0f, 18.4f);
                 path.cubicTo(4.2f, 18.4f, 2.2f, 16.6f, 2.2f, 14.2f);

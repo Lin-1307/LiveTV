@@ -147,7 +147,7 @@ public final class AppDialog extends Dialog {
         return d;
     }
 
-    /** Scrollable message dialog (e.g. 关于云视界). */
+    /** Scrollable message dialog (e.g. 关于云视TV). */
     public static AppDialog message(Context c, String title, String message, String positiveLabel, final Runnable onPositive) {
         return messageImpl(c, title, message, positiveLabel, onPositive, false);
     }

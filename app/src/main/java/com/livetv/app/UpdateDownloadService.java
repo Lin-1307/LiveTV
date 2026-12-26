@@ -245,7 +245,7 @@ public class UpdateDownloadService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_update)
-                .setContentTitle("云视界更新 v" + ver)
+                .setContentTitle("云视TV 更新 v" + ver)
                 .setContentText("正在下载 " + pct + "% · 支持断点续传 / 息屏继续下载")
                 .setContentIntent(pi)
                 .setOnlyAlertOnce(true)
@@ -265,7 +265,7 @@ public class UpdateDownloadService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_update)
-                .setContentTitle("云视界 v" + ver + " 下载完成")
+                .setContentTitle("云视TV v" + ver + " 下载完成")
                 .setContentText("点按通知安装新版本")
                 .setContentIntent(pi)
                 .setAutoCancel(true)

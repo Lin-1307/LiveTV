@@ -17,7 +17,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 
 /**
- * Single-page 云视界 home host. {@link VodTabView} draws the whole home (header logo + 当前源 /
+ * Single-page 云视TV home host. {@link VodTabView} draws the whole home (header logo + 当前源 /
  * 刷新 / 搜索 chips, 推荐 / 电影 / 电视剧 / 综艺 / 动漫 / 全部分类 / 直播 / 我的源 / 设置 pills,
  * grid, 继续观看, 我的源, inline detail + player hand-off). The existing {@link LiveTabView} and
  * {@link SettingsTabView} are embedded behind the 直播 / 设置 pills.

@@ -104,6 +104,9 @@ public class VodPlayerActivity extends Activity {
     private int qualityPick = 0;
     private boolean qualityPinned = false;
     private boolean ended = false;
+    /** 锁屏 / 切后台期间保留播放器与缓冲：暂停输出、暂停看门狗，解锁后直接续播。 */
+    private boolean suspended = false;
+    private boolean resumePlayOnUnlock = false;
     private int state = ST_IDLE;
     private String resolvedUrl = null;
     private int attemptToken = 0;
@@ -144,6 +147,7 @@ public class VodPlayerActivity extends Activity {
     private boolean scrubbing = false;
     private int scrubDir = 0;
     private long scrubTargetMs = 0;
+    private long scrubStartPosMs = 0;
     private long scrubStartWall = 0;
     private int panelSpan = 7;
     private GestureDetector gestures;
@@ -242,8 +246,34 @@ public class VodPlayerActivity extends Activity {
         handler.removeCallbacks(clockRunnable);
         handler.post(clockRunnable);
         if (epUrls.isEmpty()) return;
-        createPlayer(softwareForced);
-        startEpisode(epIndex, false);
+        if (player == null) {
+            createPlayer(softwareForced);
+            startEpisode(epIndex, false);
+            return;
+        }
+        // 锁屏 / 切后台回来：播放器与缓冲都还在，直接续播，不再重新解析地址 / 重新加载
+        suspended = false;
+        if (state == ST_ENDED) return;
+        if (state == ST_ERROR) {
+            if (resumePlayOnUnlock) {
+                // 后台期间出错：自动按原进度重试当前集
+                startEpisode(epIndex, false);
+                showInfo(true);
+            }
+            return;
+        }
+        if (!resumePlayOnUnlock || pausedByUser) return;
+        try {
+            player.setPlayWhenReady(true);
+        } catch (Throwable ignored) {}
+        if (state == ST_LOADING || !firstFrameSeen) {
+            // 后台期间仍在缓冲 / 尚未出画面：重新计时看门狗，不重启加载
+            loadStartTime = System.currentTimeMillis();
+            handler.removeCallbacks(watchdog);
+            scheduleWatchdog(attemptToken);
+        }
+        Log.w(TAG, "vod resumed from suspend: state=" + state + " exo=" + player.getPlaybackState()
+                + " pos=" + player.getCurrentPosition() + " buf=" + player.getBufferedPosition());
     }
 
     @Override
@@ -262,9 +292,18 @@ public class VodPlayerActivity extends Activity {
                     if (p > 1000) resumePos = p;
                 }
             } catch (Throwable ignored) {}
+            // 只停住输出并保留播放器 / 已缓冲数据（锁屏、切后台、返回桌面都不再释放）
+            try {
+                resumePlayOnUnlock = !pausedByUser && state != ST_ERROR && state != ST_ENDED
+                        && player.getPlayWhenReady();
+                suspended = true;
+                player.setPlayWhenReady(false);
+                handler.removeCallbacks(watchdog);
+            } catch (Throwable t) {
+                Log.w(TAG, "vod suspend failed", t);
+            }
         }
         saveHistory();
-        releasePlayer();
         super.onPause();
     }
 
@@ -304,6 +343,8 @@ public class VodPlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         io.shutdownNow();
+        handler.removeCallbacksAndMessages(null);
+        releasePlayer();
         super.onDestroy();
     }
 
@@ -1531,11 +1572,11 @@ public class VodPlayerActivity extends Activity {
                 return;
             }
             long held = Math.max(0L, SystemClock.uptimeMillis() - scrubStartWall);
-            // 每 80ms 一步：刚按住约 20 倍速，按住越久步进越大（每步上限 24 秒）
-            long step = Math.min(24000L, 1600L + held * 2L);
-            scrubTargetMs = Math.max(0L, Math.min(dur, scrubTargetMs + scrubDir * step));
+            // 速度随按住时长线性增长：目标位置 = 起点 + ∫v(t)dt（ScrubCurve）
+            long delta = (long) ScrubCurve.distanceMs(held);
+            scrubTargetMs = Math.max(0L, Math.min(dur, scrubStartPosMs + scrubDir * delta));
             renderScrubUi();
-            handler.postDelayed(this, 80L);
+            handler.postDelayed(this, ScrubCurve.TICK_MS);
         }
     };
 
@@ -1552,7 +1593,8 @@ public class VodPlayerActivity extends Activity {
         } catch (Throwable ignored) {}
         scrubbing = true;
         scrubDir = dir;
-        scrubTargetMs = Math.max(0L, Math.min(dur, pos));
+        scrubStartPosMs = Math.max(0L, Math.min(dur, pos));
+        scrubTargetMs = scrubStartPosMs;
         scrubStartWall = SystemClock.uptimeMillis();
         try {
             player.setPlayWhenReady(false); // 按住期间画面停在目标位置，松开后再继续播放
@@ -1564,7 +1606,7 @@ public class VodPlayerActivity extends Activity {
         loadingSpinner.setVisibility(View.GONE);
         renderScrubUi();
         handler.removeCallbacks(scrubTick);
-        handler.postDelayed(scrubTick, 60L);
+        handler.postDelayed(scrubTick, ScrubCurve.TICK_MS);
     }
 
     private void renderScrubUi() {
@@ -1573,9 +1615,11 @@ public class VodPlayerActivity extends Activity {
         try {
             dur = player == null ? 0 : player.getDuration();
         } catch (Throwable ignored) {}
+        long held = Math.max(0L, SystemClock.uptimeMillis() - scrubStartWall);
         loadingBox.setVisibility(View.VISIBLE);
         loadingSpinner.setVisibility(View.GONE);
-        loadingText.setText((scrubDir < 0 ? "快退  " : "快进  ") + fmt(scrubTargetMs) + "\n松开播放");
+        loadingText.setText((scrubDir < 0 ? "快退  " : "快进  ") + fmt(scrubTargetMs)
+                + "  " + ScrubCurve.speedLabel(held) + "\n松开播放");
         if (dur > 0 && progressBar != null) {
             int prog = (int) Math.max(0, Math.min(1000, scrubTargetMs * 1000L / dur));
             progressBar.setProgress(prog);
@@ -1807,17 +1851,38 @@ public class VodPlayerActivity extends Activity {
             }
             return super.dispatchKeyEvent(event);
         }
-        // 电视端底栏焦点：← → 在倍速 / 清晰度间移动，OK 打开选择框，↑ / 返回回到画面
+        // 电视端底栏焦点：← → 短按在「倍速 / 清晰度」间移动，长按快退 / 快进；OK 打开选择框，↑ / 返回回到画面
         if (!compact && isBarFocused()) {
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                int dir = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (event.getRepeatCount() == 0) {
+                        if (!scrubbing) {
+                            pendingDir = dir;
+                            seekPending = true;
+                            handler.removeCallbacks(scrubStartRunnable);
+                            handler.postDelayed(scrubStartRunnable, ScrubCurve.START_DELAY_MS);
+                        }
+                    } else if (seekPending && !scrubbing && pendingDir == dir) {
+                        // 长按成立：底栏保持焦点，直接快退 / 快进
+                        beginScrub(dir);
+                    }
+                    return true;
+                }
+                if (event.getAction() == KeyEvent.ACTION_UP) {
+                    if (scrubbing && scrubDir == dir) {
+                        finishScrub(true);
+                    } else if (seekPending && pendingDir == dir) {
+                        seekPending = false;
+                        pendingDir = 0;
+                        handler.removeCallbacks(scrubStartRunnable);
+                        focusBarButton(dir < 0 ? speedBtn : qualityBtn);
+                    }
+                    return true;
+                }
+                return true;
+            }
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    focusBarButton(speedBtn);
-                    return true;
-                }
-                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    focusBarButton(qualityBtn);
-                    return true;
-                }
                 if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_BACK) {
                     clearTvFocus();
                     showInfo(true);

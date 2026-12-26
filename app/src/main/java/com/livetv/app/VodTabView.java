@@ -48,7 +48,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 云视界 home page, restyled after the 噜噜TV design: navy backdrop + glow, header with the 云视界 logo,
+ * 云视TV home page, restyled after the 噜噜TV design: navy backdrop + glow, header with the 云视TV logo,
  * 当前源 source chip, 刷新 / 搜索 chips and clock, pill nav (推荐 / 电影 / 电视剧 / 综艺 / 动漫 /
  * 直播 / 我的源 / 设置), 继续观看 rail, 2:3 poster cards with line-health badges, a focusable
  * "show/hide unavailable" toggle, a 我的源 manager, an empty state with the same actions, and
@@ -1179,7 +1179,7 @@ public class VodTabView extends FrameLayout {
         headerRow1.removeAllViews();
         headerRow2.removeAllViews();
 
-        int padH = Ui.dp(c, compact ? 14 : 28);
+        int padH = compact ? Ui.dp(c, 14) : tvSidePad(c);
         int chipH = Ui.dp(c, compact ? 10 : 14);
         int chipV = Ui.dp(c, compact ? 6 : 7);
         int logoPx = Ui.dp(c, compact ? 26 : 30);
@@ -1214,7 +1214,7 @@ public class VodTabView extends FrameLayout {
             slp.leftMargin = Ui.dp(c, 6);
             headerRow2.addView(searchChip, slp);
         } else {
-            // 横屏手机 / TV：当前片源、刷新、搜索与「云视界」同一栏；手机不显示时间
+            // 横屏手机 / TV：当前片源、刷新、搜索与「云视TV」同一栏；手机不显示时间
             headerRow1.setPadding(padH + insetLeft, Ui.dp(c, compact ? 10 : 14) + insetTop, padH + insetRight, Ui.dp(c, compact ? 8 : 14));
             headerRow2.setVisibility(View.GONE);
             clockView.setVisibility(compact ? View.GONE : View.VISIBLE);
@@ -1235,9 +1235,41 @@ public class VodTabView extends FrameLayout {
     }
 
     /** Browse paddings, footer hints and state / 我的源 action bar layouts. */
+    /**
+     * 电视端左右安全边距（像素）：取屏宽 5% 作为过扫描安全区，避免电视边缘裁掉内容；
+     * 同时不超过当前标签行能完整放下的左右留白（至少保留 28dp），保证 1920 宽度下
+     * 所有标签仍能完整显示；标签确实放不下时退回 28dp，标签行照常横向滚动。
+     */
+    private int tvSidePad(Context c) {
+        int w = c.getResources().getDisplayMetrics().widthPixels;
+        int base = Ui.dp(c, 28);
+        int safe = Math.max(base, Math.round(w * 0.05f));
+        if (navRow == null || navRow.getChildCount() == 0) return safe;
+        int content = 0;
+        for (int i = 0; i < navRow.getChildCount(); i++) {
+            View ch = navRow.getChildAt(i);
+            ch.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            content += ch.getMeasuredWidth();
+            ViewGroup.LayoutParams lp = ch.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) content += ((ViewGroup.MarginLayoutParams) lp).rightMargin;
+        }
+        int fit = (w - content) / 2;
+        if (fit < base) return base;
+        return Math.min(safe, fit);
+    }
+
+    /** 仅刷新电视端头部栏左右安全边距（不重新挂载子视图，避免异步刷新标签时抢走刷新 / 搜索的焦点）。 */
+    private void applyHeaderSidePadding() {
+        if (compact || headerRow1 == null || headerRow1.getVisibility() != View.VISIBLE) return;
+        Context c = getContext();
+        int pad = tvSidePad(c);
+        headerRow1.setPadding(pad + insetLeft, Ui.dp(c, 14) + insetTop, pad + insetRight, Ui.dp(c, 14));
+    }
+
     private void applyBrowseLayout() {
         Context c = getContext();
-        int side = Ui.dp(c, compact ? 12 : 28);
+        int side = compact ? Ui.dp(c, 12) : tvSidePad(c);
         if (navRow != null) navRow.setPadding(side + insetLeft, Ui.dp(c, 4), side + insetRight, Ui.dp(c, compact ? 8 : 10));
         if (grid != null) grid.setPadding(side + insetLeft, Ui.dp(c, compact ? 10 : 18), side + insetRight, Ui.dp(c, compact ? 8 : 12) + insetBottom);
         if (footerBar != null) footerBar.setPadding(side + insetLeft, Ui.dp(c, compact ? 6 : 10), side + insetRight, Ui.dp(c, compact ? 6 : 10) + insetBottom);
@@ -1304,7 +1336,7 @@ public class VodTabView extends FrameLayout {
     private void applyDetailLayout() {
         if (detailView == null) return;
         Context c = getContext();
-        int side = Ui.dp(c, compact ? 12 : 28);
+        int side = compact ? Ui.dp(c, 12) : tvSidePad(c);
         detailView.setPadding(side + insetLeft, Ui.dp(c, compact ? 10 : 18) + insetTop,
                 side + insetRight, Ui.dp(c, compact ? 8 : 10) + insetBottom);
         LinearLayout.LayoutParams dtrlp = (LinearLayout.LayoutParams) detailTitleRow.getLayoutParams();
@@ -1840,6 +1872,9 @@ public class VodTabView extends FrameLayout {
         addNavPill("我的源", NAV_MINE);
         addNavPill("设置", NAV_SETTINGS);
         refreshNavSelection();
+        // 标签数量 / 文字宽度变化会改变可用的安全边距，同步刷新标签行、网格与头部栏
+        applyBrowseLayout();
+        applyHeaderSidePadding();
     }
 
     public void addNavPill(String label, final String id) {
@@ -1852,13 +1887,16 @@ public class VodTabView extends FrameLayout {
         pill.setSingleLine(true);
         pill.setTextColor(VodTheme.tabText());
         pill.setBackground(VodTheme.tabBg(c));
-        pill.setPadding(Ui.dp(c, 18), Ui.dp(c, 8), Ui.dp(c, 18), Ui.dp(c, 8));
+        // TV 端左右留白 / 间距略收紧（17dp / 7dp），让 13 个标签在 5% 过扫描安全边距内仍能一行放下
+        boolean tv = !Ui.isCompact(c);
+        int pillPadH = Ui.dp(c, tv ? 17 : 18);
+        pill.setPadding(pillPadH, Ui.dp(c, 8), pillPadH, Ui.dp(c, 8));
         pill.setGravity(Gravity.CENTER);
         pill.setFocusable(true);
         pill.setClickable(true);
         pill.setFocusableInTouchMode(false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = Ui.dp(c, 10);
+        lp.rightMargin = Ui.dp(c, tv ? 6 : 10);
         navRow.addView(pill, lp);
         VodTheme.attachFocusScale(pill, 1.06f, 0f, new Runnable() {
             @Override
@@ -2199,20 +2237,24 @@ public class VodTabView extends FrameLayout {
             @Override
             public void run() {
                 if (pill.getParent() != navRow || navRow.getWidth() == 0) return;
+                Context c = getContext();
                 int w = navScroll.getWidth();
                 int max = Math.max(0, navRow.getWidth() - w);
                 int viewLeft = navScroll.getScrollX();
+                // 焦点放大 6% 会在两侧外扩约 6dp；额外留出安全边距，避免滚动后第一个 / 最后一个标签贴边被裁切
+                int margin = Math.max(Ui.dp(c, 24), tvSidePad(c)) + Ui.dp(c, 6);
                 int left = pill.getLeft();
                 int right = pill.getRight();
                 int target = viewLeft;
-                if (left < viewLeft + Ui.dp(getContext(), 24)) {
-                    target = left - Ui.dp(getContext(), 24);
-                } else if (right > viewLeft + w - Ui.dp(getContext(), 24)) {
-                    target = right - w + Ui.dp(getContext(), 24);
+                if (left - viewLeft < margin) {
+                    target = left - margin;              // 向左滚动，让左侧留出 margin
+                } else if (right - viewLeft > w - margin) {
+                    target = right + margin - w;         // 向右滚动，让右侧留出 margin
                 } else {
                     return;
                 }
                 target = Math.max(0, Math.min(max, target));
+                if (target == viewLeft) return;
                 navScroll.smoothScrollTo(target, 0);
             }
         });

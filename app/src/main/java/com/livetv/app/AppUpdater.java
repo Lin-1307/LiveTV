@@ -663,7 +663,7 @@ public final class AppUpdater {
                 allowed = true;
             }
             if (!allowed) {
-                stateMessage = "请允许「云视界」安装未知应用，返回后再点一次即可安装";
+                stateMessage = "请允许「云视TV」安装未知应用，返回后再点一次即可安装";
                 notifyState();
                 try {
                     Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

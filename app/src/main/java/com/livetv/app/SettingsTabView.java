@@ -268,7 +268,7 @@ public class SettingsTabView extends ScrollView {
             }
         });
 
-        aboutRow = addRow(otherCard, IconView.ABOUT, "关于云视界", "版本 " + appVersion() + " · 直播与影视点播");
+        aboutRow = addRow(otherCard, IconView.ABOUT, "关于云视TV", "版本 " + appVersion() + " · 直播与影视点播");
         aboutRow.setValue("查看", false);
         aboutRow.setOnClick(new Runnable() {
             @Override
@@ -704,7 +704,7 @@ public class SettingsTabView extends ScrollView {
     }
 
     private void showAbout() {
-        String msg = "云视界 v" + appVersion() + "\n\n"
+        String msg = "云视TV v" + appVersion() + "\n\n"
                 + "这是一个个人自用的电视直播与影视聚合播放器，把公开网络上的直播频道和影视采集源集中到一个界面，方便在电视和手机上观看。\n\n"
                 + "软件不提供、不上传、不存储任何视频内容，所有直播源与片源均来自公开网络，版权归原作者及原平台所有；本软件仅供个人学习与自用观看，请勿用于商业用途，也请勿传播或二次分发。\n\n"
                 + "当前内置 " + repo.size() + " 个直播频道、" + repo.totalLines() + " 条直播线路（更新 " + repo.updated() + "）；"
@@ -712,7 +712,7 @@ public class SettingsTabView extends ScrollView {
                 + "若个别频道或采集源临时失效，可刷新直播源、切换其他来源，或在 我的源 中导入自己的源。\n\n"
                 + "━━━━━━━━━━━━━━━━━━━━\n\n"
                 + LegalDocs.TERMS;
-        AppDialog.messageScrollable(getContext(), "关于云视界", msg, "知道了", null);
+        AppDialog.messageScrollable(getContext(), "关于云视TV", msg, "知道了", null);
     }
 
     // ------------------------------------------------------------------ row view

@@ -868,7 +868,7 @@ public class LiveTabView extends LinearLayout {
         previewCard.requestFocus();
     }
 
-    /** Host (云视界 home) uses this to receive DPAD_UP from 筛选 / preview and focus the top bar (状态栏). */
+    /** Host (云视TV home) uses this to receive DPAD_UP from 筛选 / preview and focus the top bar (状态栏). */
     public void setOnExitUp(Runnable r) {
         onExitUp = r;
     }
