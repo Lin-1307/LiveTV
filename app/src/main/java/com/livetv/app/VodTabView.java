@@ -50,7 +50,7 @@ import java.util.concurrent.Executors;
 
 /**
  * 云视TV home page, restyled after the 噜噜TV design: navy backdrop + glow, header with the 云视TV logo,
- * 当前源 source chip, 刷新 / 搜索 chips and clock, pill nav (推荐 / 电影 / 电视剧 / 综艺 / 动漫 /
+ * 当前源 source chip, 搜索 chip and clock (再次点击已选中的栏目标签即可刷新对应栏目), pill nav (推荐 / 电影 / 电视剧 / 综艺 / 动漫 /
  * 直播 / 我的源 / 设置), 继续观看 rail, 2:3 poster cards with line-health badges, a focusable
  * "show/hide unavailable" toggle, a 我的源 manager, an empty state with the same actions, and
  * a slim footer with key hints + 线路体检 counts.
@@ -134,7 +134,6 @@ public class VodTabView extends FrameLayout {
     private LinearLayout sourceChip;
     private View sourceDot;
     private TextView sourceChipText;
-    private TextView refreshChip;
     private TextView searchChip;
     private TextView clockView;
     private HorizontalScrollView navScroll;
@@ -419,7 +418,8 @@ public class VodTabView extends FrameLayout {
             live.setOnExitUp(new Runnable() {
                 @Override
                 public void run() {
-                    focusHeaderBar();
+                    // 直播界面按上键：直接回到栏目菜单的「直播」标签
+                    focusSelectedNavPill();
                 }
             });
             mainArea.addView(live, new FrameLayout.LayoutParams(
@@ -561,7 +561,7 @@ public class VodTabView extends FrameLayout {
         browseView.setOrientation(LinearLayout.VERTICAL);
         addView(browseView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // ---- header: logo · source chip · refresh · search · spacer · clock (two rows on phones)
+        // ---- header: logo · source chip · search · spacer · clock (two rows on phones)
         // Transparent: the navy backdrop with its top-left glow runs continuously under the header
         // and the transparent status bar (沉浸式状态栏 + 左上角背景).
         headerWrap = new LinearLayout(c);
@@ -626,26 +626,6 @@ public class VodTabView extends FrameLayout {
             @Override
             public void onClick(View v) {
                 showSourcePicker();
-            }
-        });
-
-        refreshChip = new TextView(c);
-        refreshChip.setText("刷新");
-        Ui.textSize(refreshChip, 12.5f);
-        refreshChip.setTypeface(Ui.font(c, 500));
-        refreshChip.setIncludeFontPadding(false);
-        refreshChip.setSingleLine(true);
-        refreshChip.setGravity(Gravity.CENTER);
-        refreshChip.setPadding(Ui.dp(c, 14), Ui.dp(c, 7), Ui.dp(c, 14), Ui.dp(c, 7));
-        refreshChip.setBackground(VodTheme.chipBg(c));
-        refreshChip.setTextColor(VodTheme.pillText());
-        refreshChip.setFocusable(true);
-        refreshChip.setClickable(true);
-        refreshChip.setFocusableInTouchMode(false);
-        refreshChip.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                onRefreshChipClick();
             }
         });
 
@@ -1181,13 +1161,12 @@ public class VodTabView extends FrameLayout {
 
     // ================================================================ responsive layout appliers
 
-    /** Header: one row on TV (logo · source · refresh · search · clock); two rows on phones. */
+    /** Header: one row on TV (logo · source · search · clock); two rows on phones. */
     private void applyHeaderLayout() {
         if (headerWrap == null) return;
         Context c = getContext();
         detachFromParent(logoGroup);
         detachFromParent(sourceChip);
-        detachFromParent(refreshChip);
         detachFromParent(searchChip);
         detachFromParent(clockView);
         detachFromParent(headerSpacer1);
@@ -1206,10 +1185,8 @@ public class VodTabView extends FrameLayout {
         Ui.textSize(logoView, compact ? 18f : 20f);
         Ui.textSize(clockView, compact ? 12.5f : 14f);
         sourceChip.setPadding(chipH, chipV, chipH, chipV);
-        refreshChip.setPadding(chipH, chipV, chipH, chipV);
         searchChip.setPadding(chipH, chipV, chipH, chipV);
         Ui.textSize(sourceChipText, compact ? 12f : 13f);
-        Ui.textSize(refreshChip, compact ? 12f : 12.5f);
         Ui.textSize(searchChip, compact ? 12f : 12.5f);
 
         boolean stackedHeader = compact && Ui.isPortrait(c);
@@ -1223,14 +1200,11 @@ public class VodTabView extends FrameLayout {
             headerRow2.setVisibility(View.VISIBLE);
             headerRow2.addView(sourceChip, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
             headerRow2.addView(headerSpacer2, new LinearLayout.LayoutParams(0, 1, 1f));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-            rlp.leftMargin = Ui.dp(c, 6);
-            headerRow2.addView(refreshChip, rlp);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
             slp.leftMargin = Ui.dp(c, 6);
             headerRow2.addView(searchChip, slp);
         } else {
-            // 横屏手机 / TV：当前片源、刷新、搜索与「云视TV」同一栏；手机不显示时间
+            // 横屏手机 / TV：当前片源、搜索与「云视TV」同一栏；手机不显示时间
             headerRow1.setPadding(padH + insetLeft, Ui.dp(c, compact ? 10 : 14) + insetTop, padH + insetRight, Ui.dp(c, compact ? 8 : 14));
             headerRow2.setVisibility(View.GONE);
             clockView.setVisibility(compact ? View.GONE : View.VISIBLE);
@@ -1239,9 +1213,6 @@ public class VodTabView extends FrameLayout {
             LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
             sclp.leftMargin = Ui.dp(c, 16);
             headerRow1.addView(sourceChip, sclp);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-            rlp.leftMargin = Ui.dp(c, 10);
-            headerRow1.addView(refreshChip, rlp);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
             slp.leftMargin = Ui.dp(c, 10);
             headerRow1.addView(searchChip, slp);
@@ -1275,7 +1246,7 @@ public class VodTabView extends FrameLayout {
         return Math.min(safe, fit);
     }
 
-    /** 仅刷新电视端头部栏左右安全边距（不重新挂载子视图，避免异步刷新标签时抢走刷新 / 搜索的焦点）。 */
+    /** 仅刷新电视端头部栏左右安全边距（不重新挂载子视图，避免异步刷新标签时抢走搜索的焦点）。 */
     private void applyHeaderSidePadding() {
         if (compact || headerRow1 == null || headerRow1.getVisibility() != View.VISIBLE) return;
         Context c = getContext();
@@ -1688,7 +1659,8 @@ public class VodTabView extends FrameLayout {
     /**
      * BACK handling. 影视详情 → 关闭详情回到打开它的卡片。
      * 电视端（非 compact）所有标签遵循「从哪来到哪去」：内容区按返回先回到当前页顶部状态栏
-     * （当前源 / 刷新 / 搜索），再按返回回到上一个标签 / 分类；没有上一处时返回 false 由宿主退出应用。
+     * （当前源 / 搜索），再按返回回到上一个标签 / 分类；没有上一处时返回 false 由宿主退出应用。
+     * 设置页按返回直接回到栏目菜单（焦点落在选中的栏目标签上）。
      * 手机端（compact）保持原有返回逻辑。
      */
     public boolean handleBack() {
@@ -1698,7 +1670,17 @@ public class VodTabView extends FrameLayout {
         }
         if (!Ui.isCompact(getContext())) {
             if (settingsMode) {
-                if (popNavToPrevious()) return true;
+                // 设置页按返回：回到栏目菜单（焦点落在选中的栏目标签上）；
+                // 有上一处时同时恢复上一处页面，随后把焦点交还栏目菜单
+                if (popNavToPrevious()) {
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            focusSelectedNavPill();
+                        }
+                    });
+                    return true;
+                }
                 exitSettings(true);
                 focusSelectedNavPill();
                 return true;
@@ -1980,6 +1962,11 @@ public class VodTabView extends FrameLayout {
             showAllClassesDialog();
             return;
         }
+        // 再次点击已选中的栏目 = 刷新当前栏目（第一次点击只负责选中）
+        if (pillSelected(id)) {
+            refreshSelectedNav(id);
+            return;
+        }
         if (!Ui.isCompact(getContext())) {
             NavLoc target;
             if (NAV_LIVE.equals(id)) target = new NavLoc(LOC_LIVE, null, null);
@@ -2232,7 +2219,7 @@ public class VodTabView extends FrameLayout {
         return focusSelectedNavPill();
     }
 
-    /** 电视端顶部「状态栏」：当前源 / 刷新 / 搜索 所在的头部条。 */
+    /** 电视端顶部「状态栏」：当前源 / 搜索 所在的头部条。 */
     public void focusHeaderBar() {
         if (sourceChip != null) {
             headerFocusRequested = true;
@@ -2243,7 +2230,7 @@ public class VodTabView extends FrameLayout {
 
     private boolean isHeaderBarFocused() {
         View f = findFocus();
-        return f != null && (f == sourceChip || f == refreshChip || f == searchChip);
+        return f != null && (f == sourceChip || f == searchChip);
     }
 
     /**
@@ -2280,21 +2267,49 @@ public class VodTabView extends FrameLayout {
         });
     }
 
-    private void onRefreshChipClick() {
+    /**
+     * 再次点击已选中的栏目：按栏目类型刷新对应数据（替代原顶栏「刷新」按钮）。
+     * 直播 / 我的源 / 历史 / 设置各自刷新自己的栏目，影视分类与推荐重新拉取当前采集源。
+     */
+    private void refreshSelectedNav(String id) {
         if (anyBusy()) {
             Ui.toast(getContext(), "正在处理中，请稍候…");
             return;
         }
-        if (mineMode) {
+        if (NAV_LIVE.equals(id)) {
+            if (liveTab != null) liveTab.refreshCatalog();
+            if (settingsTab != null) settingsTab.refreshRows();
+            return;
+        }
+        if (NAV_SETTINGS.equals(id)) {
+            if (settingsTab != null) settingsTab.refreshRows();
+            pendingFocusGrid = false;
+            VodApi.clearPageCache();
+            loadFirstPage(false);
+            Ui.toast(getContext(), "已刷新采集源");
+            return;
+        }
+        if (NAV_MINE.equals(id)) {
             refreshSourceList();
             updateFooter();
             Ui.toast(getContext(), "已刷新采集源列表");
             return;
         }
-        pendingFocusGrid = !liveMode && !settingsMode && !historyMode;
+        if (NAV_HISTORY.equals(id)) {
+            showHistory();
+            Ui.toast(getContext(), "已刷新观看历史");
+            return;
+        }
+        pendingFocusGrid = true;
         VodApi.clearPageCache();
-        loadFirstPage(true);
-        Ui.toast(getContext(), liveMode || settingsMode || historyMode ? "已刷新采集源" : "正在刷新当前采集源…");
+        if (NAV_ALL.equals(id)) {
+            // 推荐：重新拉取首页与分类，导航标签随最新分类重建
+            loadFirstPage(true);
+        } else {
+            // 分类栏目：保留当前选中分类，仅重新拉取该栏目第一页
+            loadFirstPage(false);
+        }
+        Ui.toast(getContext(), "正在刷新当前采集源…");
     }
 
     private void focusContentFromNav() {
@@ -3117,7 +3132,7 @@ public class VodTabView extends FrameLayout {
         if (items.isEmpty()) {
             Row hint = new Row(ROW_HINT);
             hint.title = selectedClassId == null
-                    ? "该采集源当前没有返回影片，试试右上角刷新或切换其他采集源"
+                    ? "该采集源当前没有返回影片，试试再次点击已选中的栏目标签刷新，或切换其他采集源"
                     : "「" + hm.title + "」分类下暂无影片，试试上方其他分类或切换采集源";
             rows.add(hint);
         } else {
@@ -4210,7 +4225,7 @@ public class VodTabView extends FrameLayout {
             View f = findFocus();
             int code = event.getKeyCode();
             if (!detailVisible) {
-                boolean onChip = f == sourceChip || f == refreshChip || f == searchChip;
+                boolean onChip = f == sourceChip || f == searchChip;
                 if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
                     if (onChip) {
                         // 直播界面：状态栏按下键 → 筛选按钮 → 第一个节目；其余界面 → 当前选中的标签按钮
@@ -4227,7 +4242,12 @@ public class VodTabView extends FrameLayout {
                         return true;
                     }
                 } else if (code == KeyEvent.KEYCODE_DPAD_UP) {
-                    if (onChip) return true;
+                    if (onChip) {
+                        // 直播界面：从顶部状态栏继续按上键 → 回到栏目菜单（直播标签）；
+                        // 其余界面保持原行为（由返回键回到上一处 / 退出）
+                        if (liveMode) focusSelectedNavPill();
+                        return true;
+                    }
                     if (isDescendant(navRow, f)) {
                         sourceChip.requestFocus();
                         return true;
@@ -4239,10 +4259,6 @@ public class VodTabView extends FrameLayout {
                 } else if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
                     if (f == sourceChip) return true;
                     if (f == searchChip) {
-                        refreshChip.requestFocus();
-                        return true;
-                    }
-                    if (f == refreshChip) {
                         sourceChip.requestFocus();
                         return true;
                     }
@@ -4250,10 +4266,6 @@ public class VodTabView extends FrameLayout {
                 } else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     if (f == searchChip) return true;
                     if (f == sourceChip) {
-                        refreshChip.requestFocus();
-                        return true;
-                    }
-                    if (f == refreshChip) {
                         searchChip.requestFocus();
                         return true;
                     }

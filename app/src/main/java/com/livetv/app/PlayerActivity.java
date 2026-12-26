@@ -728,10 +728,9 @@ public class PlayerActivity extends Activity {
         makeNonFocusable(root);
         if (!compact) {
             // 电视端：底栏「倍速 / 清晰度」可聚焦选择；MENU / ↑ 打开频道选择面板
+            // 仅做样式，不提前打开焦点路径：否则进入播放时窗口会把焦点自动落到「倍速」上。
             pal.styleTvBarButton(speedBtn);
             pal.styleTvBarButton(qualityBtn);
-            allowFocusPath(speedBtn);
-            allowFocusPath(qualityBtn);
             buildChannelPanel(root);
         }
         return root;
@@ -1149,21 +1148,19 @@ public class PlayerActivity extends Activity {
         handler.removeCallbacks(hideRunnable);
         showInfo(false);
         handler.removeCallbacks(hideRunnable);
+        // 只有按下 ↓ 时才打开底栏焦点路径，进入播放时不预先落焦点
+        allowFocusPath(speedBtn);
         speedBtn.requestFocus();
     }
 
     private void clearTvFocus() {
-        View f = getCurrentFocus();
-        if (f == null) return;
-        // clearFocus() 会自动把焦点重新分配给同一层级里第一个可聚焦控件（又落回「倍速」按钮），
-        // 这里先临时屏蔽底栏的焦点可达性，确保焦点真正回到画面上，返回键 / ↑ 才能退出底栏。
+        // 先屏蔽底栏焦点可达性且不再恢复：clearFocus() 后焦点不会自动重新分配给「倍速」，
+        // 退出底栏 / 关闭频道面板后要保持无焦点状态，下次需再按 ↓ 才进入底栏。
         if (bottomBar != null) {
             bottomBar.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         }
-        f.clearFocus();
-        if (bottomBar != null && !compact) {
-            bottomBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
-        }
+        View f = getCurrentFocus();
+        if (f != null) f.clearFocus();
     }
 
     /** 倍速短标签，如 "1.0x" / "0.75x" / "1.25x"。 */

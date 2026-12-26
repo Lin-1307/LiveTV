@@ -808,6 +808,13 @@ public class LiveTabView extends LinearLayout {
         }
     }
 
+    /** 直播栏目刷新（再次点击已选中的「直播」标签）：重新读取内置直播源并刷新频道列表 / 预览。 */
+    public void refreshCatalog() {
+        repo.reload();
+        onCatalogReloaded(currentIndex);
+        Ui.toast(getContext(), "直播源已刷新 · " + repo.size() + " 个频道 / " + repo.totalLines() + " 条线路");
+    }
+
     // ------------------------------------------------------------------ focus helpers
 
     private View listFocusTarget() {

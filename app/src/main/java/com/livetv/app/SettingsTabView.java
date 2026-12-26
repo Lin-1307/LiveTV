@@ -38,7 +38,7 @@ public class SettingsTabView extends ScrollView {
         /** 应用主题（全局深浅色）改变：需重建界面以套用新配色。 */
         void onThemeChanged();
 
-        /** DPAD_DOWN on the last row: leave the ScrollView and focus the bottom nav bar. */
+        /** DPAD_UP on the first row: leave the ScrollView and focus the bottom nav bar. */
         void onExitToNav();
     }
 
@@ -312,13 +312,14 @@ public class SettingsTabView extends ScrollView {
     }
 
     /**
-     * ScrollView normally swallows DPAD_DOWN to scroll itself, so the last row can never reach
-     * the bottom navigation. Hand the key over to MainActivity once the last row is focused.
+     * 电视端：焦点在最后一行（关于）时再按 ↓ 只消费按键、留在原地，不再跳到栏目菜单。
+     * 返回栏目菜单需按 ↑ 逐行回到第一行再按 ↑，或直接按返回键。
      */
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        // 电视端：焦点在最后一行（关于）时再按 ↓ 只消费按键、停在原地；
+        // 不跳回栏目菜单，需按 ↑ 逐行返回或按返回键回到栏目菜单。
         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && isLastRowFocused()) {
-            listener.onExitToNav();
             return true;
         }
         return super.onKeyDown(keyCode, event);
@@ -335,7 +336,7 @@ public class SettingsTabView extends ScrollView {
         return super.dispatchKeyEvent(event);
     }
 
-    /** True while the very last row (关于) owns focus; MainActivity also checks this as a fallback. */
+    /** True while the very last row (关于) owns focus. */
     public boolean isLastRowFocused() {
         return aboutRow != null && aboutRow.hasFocus();
     }

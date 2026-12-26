@@ -299,14 +299,6 @@ public class MainActivity extends Activity {
             openSearch();
             return true;
         }
-        // Reliable DOWN-out of 设置's last row: the ScrollView would otherwise keep the key and
-        // leave focus trapped at the bottom; hand it to the 设置 pill instead.
-        if (event.getAction() == KeyEvent.ACTION_DOWN
-                && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN
-                && vodTab != null && vodTab.isSettingsMode() && settingsTab.isLastRowFocused()) {
-            vodTab.focusNavSelection();
-            return true;
-        }
         return super.dispatchKeyEvent(event);
     }
 
