@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -222,6 +223,12 @@ public class VodTabView extends FrameLayout {
     private int loadMoreFromShown = 0;
     private boolean loadedOnce = false;
     private boolean pendingFocusGrid = false;
+    /** 最近一次聚焦在列表卡片上的适配器下标；焦点离开列表时清空。 */
+    private int lastGridFocusPos = -1;
+    /** 主动把焦点交给顶部状态栏（返回键 / 直播退出 / 焦点兜底）期间为 true。 */
+    private boolean headerFocusRequested = false;
+    /** 正在把被 RecyclerView 布局误清掉的列表焦点还回去。 */
+    private boolean restoringGridFocus = false;
     private String lastError = "";
     private final Set<String> failedIds = new HashSet<>();
 
@@ -302,6 +309,12 @@ public class VodTabView extends FrameLayout {
         }
         buildBrowse(c);
         buildDetail(c);
+        getViewTreeObserver().addOnGlobalFocusChangeListener(new ViewTreeObserver.OnGlobalFocusChangeListener() {
+            @Override
+            public void onGlobalFocusChanged(View oldFocus, View newFocus) {
+                onFocusMoved(newFocus);
+            }
+        });
         refreshHeader();
         rebuildNavRow();
         rebuildRows();
@@ -672,6 +685,9 @@ public class VodTabView extends FrameLayout {
         navRow.setOrientation(LinearLayout.HORIZONTAL);
         navRow.setGravity(Gravity.CENTER_VERTICAL);
         navRow.setPadding(Ui.dp(c, 28), Ui.dp(c, 4), Ui.dp(c, 28), Ui.dp(c, 10));
+        // 焦点放大（1.06x）的左右两端标签会伸入 padding 区域，不能被 padding 裁掉
+        navRow.setClipToPadding(false);
+        navRow.setClipChildren(false);
         navScroll.addView(navRow, new HorizontalScrollView.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
@@ -705,12 +721,12 @@ public class VodTabView extends FrameLayout {
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
-                if (dy > 0) maybeLoadMoreOnScroll();
+                if (dy > 0) scheduleLoadMoreOnScroll();
             }
 
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
-                if (newState == RecyclerView.SCROLL_STATE_IDLE) maybeLoadMoreOnScroll();
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) scheduleLoadMoreOnScroll();
             }
         });
         mainArea.addView(grid, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -1560,7 +1576,7 @@ public class VodTabView extends FrameLayout {
         }
         if (focusFirstContentCard()) return;
         if (focusSelectedNavPill()) return;
-        sourceChip.requestFocus();
+        focusHeaderBar();
     }
 
     private NavLoc currentNavLoc() {
@@ -2218,7 +2234,11 @@ public class VodTabView extends FrameLayout {
 
     /** 电视端顶部「状态栏」：当前源 / 刷新 / 搜索 所在的头部条。 */
     public void focusHeaderBar() {
-        if (sourceChip != null) sourceChip.requestFocus();
+        if (sourceChip != null) {
+            headerFocusRequested = true;
+            sourceChip.requestFocus();
+            headerFocusRequested = false;
+        }
     }
 
     private boolean isHeaderBarFocused() {
@@ -2513,6 +2533,27 @@ public class VodTabView extends FrameLayout {
 
     private void loadMore() {
         loadMore(loadMoreAnchorCol, -1);
+    }
+
+    private boolean loadMoreOnScrollPosted;
+    private final Runnable loadMoreOnScrollTask = new Runnable() {
+        @Override
+        public void run() {
+            loadMoreOnScrollPosted = false;
+            maybeLoadMoreOnScroll();
+        }
+    };
+
+    /**
+     * 滚动回调（onScrolled / onScrollStateChanged）里不能直接改 RecyclerView 数据：
+     * appendFooterRow() 的 notifyItemInserted 会触发 RecyclerView「Cannot call this method in a
+     * scroll callback」内部错误，导致焦点丢失（跳到顶部「当前源」）或列表跳动。
+     * 因此延后到下一个消息循环再判断是否需要翻页。
+     */
+    private void scheduleLoadMoreOnScroll() {
+        if (loadMoreOnScrollPosted) return;
+        loadMoreOnScrollPosted = true;
+        grid.post(loadMoreOnScrollTask);
     }
 
     /** Touch / swipe-up infinite scroll: loads the next page once the bottom of the grid is near. */
@@ -3137,6 +3178,62 @@ public class VodTabView extends FrameLayout {
         return -1;
     }
 
+    private void onFocusMoved(View newFocus) {
+        if (newFocus != null && newFocus.getParent() == grid) {
+            int pos = grid.getChildAdapterPosition(newFocus);
+            if (pos >= 0) lastGridFocusPos = pos;
+            restoringGridFocus = false;
+            return;
+        }
+        // 列表卡片在 RecyclerView 布局（预测动画 / 回收暂存）中被临时 detach 时，ViewGroup.removeDetachedView
+        // 会 clearFocus 并由根视图把焦点交给第一个可聚焦控件 —— 电视端首页即顶部「当前源」状态栏，
+        // 表现为「按下键加载更多后焦点跳回最顶上」。从卡片直接跳到状态栏不是任何按键的正常路径，这里把焦点还给原卡片。
+        if (newFocus == sourceChip) {
+            if (!headerFocusRequested && !restoringGridFocus && canRestoreGridFocus(lastGridFocusPos)) {
+                restoreGridFocus(lastGridFocusPos);
+                return;
+            }
+            lastGridFocusPos = -1;
+            restoringGridFocus = false;
+            return;
+        }
+        lastGridFocusPos = -1;
+        restoringGridFocus = false;
+    }
+
+    private boolean canRestoreGridFocus(int pos) {
+        if (grid == null || !grid.isShown() || grid.getVisibility() != View.VISIBLE) return false;
+        if (detailVisible || liveMode || settingsMode || mineMode || historyMode) return false;
+        if (state != ST_READY || pos < 0 || pos >= rows.size()) return false;
+        return rows.get(pos).type == ROW_CARD;
+    }
+
+    private void restoreGridFocus(final int pos) {
+        restoringGridFocus = true;
+        grid.post(new Runnable() {
+            int tries = 0;
+            @Override
+            public void run() {
+                if (!restoringGridFocus) return;
+                if (pos >= rows.size() || rows.get(pos).type != ROW_CARD) {
+                    restoringGridFocus = false;
+                    return;
+                }
+                RecyclerView.ViewHolder vh = grid.findViewHolderForAdapterPosition(pos);
+                View target = vh == null ? null : focusTargetOf(vh);
+                if (target != null && target.isAttachedToWindow() && target.requestFocus()) {
+                    return; // onFocusMoved 会复位 restoringGridFocus
+                }
+                if (++tries > 15) {
+                    restoringGridFocus = false;
+                    return;
+                }
+                if (tries == 1 || tries % 5 == 0) grid.scrollToPosition(scrollTargetFor(pos));
+                grid.postDelayed(this, 50);
+            }
+        });
+    }
+
     /** Re-requests focus on a grid row after an in-place adapter rebuild, without scrolling. */
     private void refocusRowQuietly(final int rowIndex) {
         if (rowIndex < 0) return;
@@ -3158,9 +3255,12 @@ public class VodTabView extends FrameLayout {
         int shown = mainShownCount();
         int target = -1;
         if (shown > fromShown) {
-            int firstRowStart = (fromShown / gridSpan) * gridSpan;
-            int inRow = Math.min(gridSpan, shown - firstRowStart);
-            target = Math.max(fromShown, firstRowStart + Math.max(0, Math.min(col, inRow - 1)));
+            // 新一页第一张卡片落在 fromShown % gridSpan 列；沿用它所在列，尽量保持与按下键时同一列
+            int startCol = fromShown % gridSpan;
+            int delta = col - startCol;
+            if (delta < 0) delta += gridSpan;
+            target = fromShown + delta;
+            if (target >= shown) target = shown - 1;
         }
         int anchor = rowIndexForMainPos(target);
         if (anchor < 0) anchor = rowIndexForMainPos(shown - 1);
@@ -3174,6 +3274,8 @@ public class VodTabView extends FrameLayout {
 
     private void focusRow(final int rowIndex) {
         if (rowIndex < 0 || rowIndex >= rows.size()) return;
+        // 先记下目标：滚动布局过程中若当前聚焦卡片被回收导致焦点被甩到顶部状态栏，由 onFocusMoved 还到目标卡片
+        lastGridFocusPos = rowIndex;
         RecyclerView.ViewHolder existing = grid.findViewHolderForAdapterPosition(rowIndex);
         boolean visible = existing != null
                 && existing.itemView.getTop() >= grid.getPaddingTop()
@@ -3351,7 +3453,9 @@ public class VodTabView extends FrameLayout {
                 }
                 return true;
             }
-            return false;
+            // 网格内上移一行：自己聚焦同一列的上一行卡片（不走 RecyclerView 焦点搜索，避免翻页后错列或丢焦点）
+            focusRow(rowIndexForMainPos(r.mainPos - gridSpan));
+            return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             if (r.mainPos + gridSpan >= shown) {
@@ -3367,7 +3471,9 @@ public class VodTabView extends FrameLayout {
                 listener.onExitToNav();
                 return true;
             }
-            return false;
+            // 网格内下移一行：自己聚焦同一列的下一行卡片（必要时先滚动到该行并等待布局完成）
+            focusRow(rowIndexForMainPos(r.mainPos + gridSpan));
+            return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return r.mainPos % gridSpan == 0;
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return r.mainPos % gridSpan == gridSpan - 1 || r.mainPos == shown - 1;

@@ -25,7 +25,7 @@
 
 ## 当前版本
 
-- `versionName`：1.0.25（`versionCode`：26）
+- `versionName`：1.0.26（`versionCode`：27）
 - 每次执行 `assemble*` / `build` 生成 APK 时，`app/build.gradle` 会自动把 `version.properties` 中的 `versionCode` 与 `versionName` 最后一节加 1。
 
 ## 构建
@@ -48,7 +48,7 @@ gradle assembleDebug
 
 ## 应用内更新
 
-1. 在 GitHub 上为发布仓库 `Lin-1307/LiveTV` 发布 Release，例如 tag 为 `v1.0.25`，并上传一个 `.apk` 资产（如 `yunshitv-v1.0.25.apk`）。
+1. 在 GitHub 上为发布仓库 `Lin-1307/LiveTV` 发布 Release，例如 tag 为 `v1.0.26`，并上传一个 `.apk` 资产（如 `yunshitv-v1.0.26.apk`）。
 2. 在 App 中进入 **设置 → 软件更新 → 检查更新**（更新仓库固定为 `Lin-1307/LiveTV`，不提供自定义入口）。
 3. App 会请求 `https://api.github.com/repos/Lin-1307/LiveTV/releases/latest`，比较版本号；发现新版本时自动弹出「发现新版本」对话框并展示本次更新内容（自动去除 Markdown 符号，可滚动阅读）。
 4. 点击「下载并安装」后开始下载（Android 13+ 会先申请通知权限）：下载过程由前台服务承载并持有唤醒锁与 WLAN 锁，**息屏或退到后台仍会继续**；亮屏且在前台时下载完成后自动拉起系统安装器（首次需允许「安装未知应用」），息屏或后台完成则保留完成通知，点按通知即可拉起安装器。
