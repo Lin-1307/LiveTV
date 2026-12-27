@@ -62,6 +62,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 影视离线下载前台服务：息屏 / 后台继续下载并显示进度通知 -->
+        <service
+            android:name=".VodDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- GitHub 自更新：通过 FileProvider 把下载的 APK 授权给系统安装器读取 -->
         <provider
             android:name="androidx.core.content.FileProvider"

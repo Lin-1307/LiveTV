@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -35,6 +36,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -46,6 +48,7 @@ import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -1014,7 +1017,7 @@ public class VodPlayerActivity extends Activity {
             return;
         }
         String url = epUrls.get(epIndex);
-        String kind = VodItem.isDirectUrl(url) ? "直连播放" : "网页解析";
+        String kind = isLocalUrl(url) ? "本地播放" : (VodItem.isDirectUrl(url) ? "直连播放" : "网页解析");
         topStatus.setText((title.isEmpty() ? "" : title + "  ·  ") + "第 " + (epIndex + 1) + "/" + epUrls.size() + " 集"
                 + (fromName.isEmpty() ? "" : "  ·  " + fromName) + "  ·  " + kind);
         if (panelCount != null) panelCount.setText("第 " + (epIndex + 1) + " / " + epUrls.size() + " 集");
@@ -1245,7 +1248,27 @@ public class VodPlayerActivity extends Activity {
         speedMeter = null;
     }
 
+    /** 已下载到本机的离线文件（file:// / content:// / 绝对路径），无需联网也无需解析。 */
+    static boolean isLocalUrl(String url) {
+        if (url == null) return false;
+        String u = url.trim();
+        if (u.isEmpty()) return false;
+        String lower = u.toLowerCase(Locale.ROOT);
+        return lower.startsWith("file://") || lower.startsWith("content://") || lower.startsWith("/");
+    }
+
     private MediaSource buildSource(String url) {
+        if (isLocalUrl(url)) {
+            Uri uri = Uri.parse(url);
+            String scheme = uri.getScheme();
+            if (scheme == null || "file".equalsIgnoreCase(scheme)) {
+                // 统一走 Uri.fromFile：路径里含空格 / 中文时也能被 FileDataSource 正确打开
+                String path = scheme == null ? url : uri.getPath();
+                if (path != null && !path.isEmpty()) uri = Uri.fromFile(new File(path));
+            }
+            return new ProgressiveMediaSource.Factory(new DefaultDataSource.Factory(this))
+                    .createMediaSource(MediaItem.fromUri(uri));
+        }
         DefaultHttpDataSource.Factory http = PlayerFactory.httpFactory();
         String lower = url.toLowerCase(Locale.ROOT);
         if (lower.contains(".m3u8")) {
@@ -1278,7 +1301,7 @@ public class VodPlayerActivity extends Activity {
         updateStaticInfo();
         updateProgressUi();
         final String raw = epUrls.get(epIndex);
-        if (VodItem.isDirectUrl(raw)) {
+        if (isLocalUrl(raw) || VodItem.isDirectUrl(raw)) {
             playResolved(raw);
             return;
         }

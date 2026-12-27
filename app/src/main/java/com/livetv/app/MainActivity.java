@@ -123,6 +123,7 @@ public class MainActivity extends Activity {
             rethemeToSettings = false;
             vodTab.showSettingsMode();
         }
+        handleOpenDownloadsIntent(getIntent());
         vodTab.post(new Runnable() {
             @Override
             public void run() {
@@ -242,11 +243,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 点击下载完成通知「已下载完成」进入：切到「下载」栏目并聚焦首个下载任务。 */
+    private void handleOpenDownloadsIntent(Intent intent) {
+        if (intent == null || vodTab == null) return;
+        if (VodDownloadService.ACTION_OPEN_DOWNLOADS.equals(intent.getAction())) {
+            intent.setAction(null);
+            restoreSearchOnResume = false;
+            if (hasHiddenSearch()) {
+                SearchDialog d = searchDlg;
+                searchDlg = null;
+                try {
+                    d.dismiss();
+                } catch (Throwable ignored) {}
+            }
+            vodTab.openDownloadsFromOutside();
+        }
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         handleUpdateIntent(intent);
+        handleOpenDownloadsIntent(intent);
     }
 
     @Override

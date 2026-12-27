@@ -52,10 +52,10 @@ import java.util.concurrent.Executors;
 
 /**
  * 云视TV home page, restyled after the 噜噜TV design: navy backdrop + glow, header with the 云视TV logo,
- * 当前源 source chip, 搜索 chip and clock (再次点击已选中的栏目标签即可刷新对应栏目), pill nav (推荐 / 电影 / 电视剧 / 综艺 / 动漫 /
- * 直播 / 我的源 / 设置), 继续观看 rail, 2:3 poster cards with line-health badges, a focusable
- * "show/hide unavailable" toggle, a 我的源 manager, an empty state with the same actions, and
- * a slim footer with key hints + 线路体检 counts.
+ * 当前源 source chip, 搜索 chip and clock (再次点击已选中的栏目标签即可刷新对应栏目), pill nav (直播 / 推荐 / 历史 /
+ * 电影 / 电视剧 / 综艺 / 动漫 / … / 全部分类 / 下载 / 我的源 / 设置), 2:3 poster cards with line-health badges,
+ * a focusable "show/hide unavailable" toggle, a 我的源 manager, a 下载 manager (离线下载任务 + 本地播放入口),
+ * an empty state with the same actions.
  * The 直播 pill hosts the existing LiveTabView (preview + channel list + fullscreen player) and
  * the 设置 pill hosts SettingsTabView. The inline detail view (play lines + episode grid) and
  * playback hand-off are unchanged.
@@ -107,6 +107,7 @@ public class VodTabView extends FrameLayout {
     private static final String NAV_LIVE = "LIVE";
     private static final String NAV_SETTINGS = "SETTINGS";
     private static final String NAV_HISTORY = "HISTORY";
+    private static final String NAV_DOWNLOADS = "DOWNLOADS";
 
     private static final Set<String> MAIN_NAMES = new HashSet<>(Arrays.asList(
             "电影", "电视剧", "连续剧", "综艺", "动漫", "纪录片", "记录片", "体育", "体育赛事",
@@ -115,8 +116,8 @@ public class VodTabView extends FrameLayout {
     private static final String HINT_EMPTY_DESC =
             "第三方源失效是常态。你可以导入热门配置，或检查已保存源的连通性，而不是面对一片空白。";
 
-    /** Max class pills between 推荐 and 全部分类 so 我的源 stays visible on a 1920px screen. */
-    private static final int MAX_TOP_PILLS = 8;
+    /** Max class pills between 历史 and 全部分类 so 下载 / 我的源 / 设置 stay visible on a 1920px screen. */
+    private static final int MAX_TOP_PILLS = 7;
 
     private final VodRepository repo;
     private final PlaybackPrefs prefs;
@@ -177,6 +178,14 @@ public class VodTabView extends FrameLayout {
     private RecyclerView srcList;
     private SourceAdapter srcAdapter;
 
+    // ---- 下载栏目（离线下载任务 + 本地播放）
+    private LinearLayout downloadsView;
+    private TextView downloadsSummary;
+    private TextView downloadsEmpty;
+    private RecyclerView dlList;
+    private DownloadAdapter dlAdapter;
+    private static final Object PAYLOAD_DL_REFRESH = new Object();
+
     private LinearLayout footerBar;
     private TextView footerHealth;
 
@@ -209,6 +218,8 @@ public class VodTabView extends FrameLayout {
     private boolean mineMode = false;
     /** 历史标签页：只展示观看历史 / 继续观看，不再混在推荐网格里。 */
     private boolean historyMode = false;
+    /** 下载标签页：离线下载任务列表（进度 / 取消 / 重试 / 删除 / 播放已下载视频）。 */
+    private boolean downloadsMode = false;
 
     // 电视端「从哪来到哪去」返回栈：记录切换标签 / 分类前所在的位置，BACK 时逐级原路返回。
     private static final String LOC_VOD = "VOD";
@@ -216,6 +227,7 @@ public class VodTabView extends FrameLayout {
     private static final String LOC_SETTINGS = "SETTINGS";
     private static final String LOC_MINE = "MINE";
     private static final String LOC_HISTORY = "HISTORY";
+    private static final String LOC_DOWNLOADS = "DOWNLOADS";
     private final java.util.ArrayList<NavLoc> navStack = new java.util.ArrayList<>();
     private boolean restoringNav = false;
 
@@ -290,6 +302,9 @@ public class VodTabView extends FrameLayout {
     private LinearLayout groupRow;
     private final List<TextView> groupChips = new ArrayList<>();
     private TextView epLabel;
+    /** 选集标题行：左侧 选集 文字，右侧「下载全集 / 下载本片」按钮。 */
+    private LinearLayout epHeadRow;
+    private TextView dlBtn;
     private RecyclerView epGrid;
     private GridLayoutManager epLm;
     private EpisodeAdapter epAdapter;
@@ -346,7 +361,19 @@ public class VodTabView extends FrameLayout {
         syncStateBox();
         updateFooter();
         for (VodRepository.HistoryEntry h : repo.history()) PinyinUtil.record(h.name);
+        // 离线下载引擎（任意线程回调都会被 post 到主线程，这里再刷新下载栏目 / 提示）
+        VodDownloadManager.get(c).setListener(downloadsListener);
+        refreshDownloads(true);
     }
+
+    /** 下载任务列表 / 进度变化（主线程）：下载栏目可见时就地刷新，不打断焦点。 */
+    private final VodDownloadManager.Listener downloadsListener = new VodDownloadManager.Listener() {
+        @Override
+        public void onDownloadsChanged() {
+            if (downloadsMode) refreshDownloads(false);
+            if (detailVisible && !downloadsMode) refreshDetailDlButton();
+        }
+    };
 
     // ================================================================ responsive (phone) layout
 
@@ -423,12 +450,16 @@ public class VodTabView extends FrameLayout {
         clockTicking = true;
         main.removeCallbacks(clockTick);
         main.post(clockTick);
+        VodDownloadManager.get(getContext()).setListener(downloadsListener);
     }
 
     @Override
     protected void onDetachedFromWindow() {
         clockTicking = false;
         main.removeCallbacks(clockTick);
+        try {
+            VodDownloadManager.get(getContext()).clearListener(downloadsListener);
+        } catch (Throwable ignored) {}
         super.onDetachedFromWindow();
     }
 
@@ -522,6 +553,10 @@ public class VodTabView extends FrameLayout {
             mineMode = false;
             sourcesView.setVisibility(View.GONE);
         }
+        if (downloadsMode) {
+            downloadsMode = false;
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
+        }
         historyMode = false;
         pendingFocusGrid = false;
         liveMode = true;
@@ -544,6 +579,7 @@ public class VodTabView extends FrameLayout {
         if (!settingsMode) {
             grid.setVisibility(View.VISIBLE);
             sourcesView.setVisibility(View.GONE);
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
             rebuildRows();
             syncStateBox();
         }
@@ -557,6 +593,10 @@ public class VodTabView extends FrameLayout {
         if (mineMode) {
             mineMode = false;
             sourcesView.setVisibility(View.GONE);
+        }
+        if (downloadsMode) {
+            downloadsMode = false;
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
         }
         historyMode = false;
         pendingFocusGrid = false;
@@ -740,6 +780,7 @@ public class VodTabView extends FrameLayout {
 
         buildStateBox(c);
         buildMineView(c);
+        buildDownloadsView(c);
         buildPullRefreshView(c);
 
         // bottom footer bar (关键按键提示 + 线路体检) 已去除：页面内容铺满到底部手势条区域
@@ -935,6 +976,289 @@ public class VodTabView extends FrameLayout {
                 return false;
             }
         });
+    }
+
+    // ================================================================ 下载栏目（离线下载）
+
+    private void buildDownloadsView(Context c) {
+        downloadsView = new LinearLayout(c);
+        downloadsView.setOrientation(LinearLayout.VERTICAL);
+        downloadsView.setPadding(Ui.dp(c, 28), Ui.dp(c, 18), Ui.dp(c, 28), Ui.dp(c, 8));
+        downloadsView.setVisibility(View.GONE);
+        mainArea.addView(downloadsView, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        downloadsSummary = Ui.tv(c, "", 12.5f, VodTheme.MUTED, 400);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        slp.bottomMargin = Ui.dp(c, 10);
+        downloadsView.addView(downloadsSummary, slp);
+
+        dlList = new RecyclerView(c);
+        dlList.setLayoutManager(new LinearLayoutManager(c));
+        dlList.setItemAnimator(null);
+        dlList.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        dlList.setClipToPadding(false);
+        dlList.setPadding(0, 0, 0, Ui.dp(c, 12));
+        dlAdapter = new DownloadAdapter();
+        dlList.setAdapter(dlAdapter);
+        downloadsView.addView(dlList, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+
+        downloadsEmpty = Ui.multiTv(c, "还没有下载的视频\n\n在影视详情页点击「↓ 下载全集 / 下载本片」，\n即可把视频缓存到本机，断网也能在这里离线播放。", 13f, VodTheme.MUTED, 400);
+        downloadsEmpty.setGravity(Gravity.CENTER);
+        downloadsEmpty.setEllipsize(null);
+        downloadsEmpty.setLineSpacing(Ui.dp(c, 5), 1f);
+        downloadsEmpty.setVisibility(View.GONE);
+        downloadsView.addView(downloadsEmpty, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+        refreshDownloads(true);
+    }
+
+    /** 小号行内按钮（下载任务行的 播放 / 取消 / 重试 / 删除）。 */
+    private TextView makeRowButton(Context c, boolean primary) {
+        TextView b = new TextView(c);
+        Ui.textSize(b, 12.5f);
+        b.setTypeface(Ui.font(c, 600));
+        b.setIncludeFontPadding(false);
+        b.setSingleLine(true);
+        b.setGravity(Gravity.CENTER);
+        b.setMinWidth(Ui.dp(c, compact ? 62 : 84));
+        b.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
+        b.setBackground(primary ? VodTheme.primaryBtnBg(c) : VodTheme.secondaryBtnBg(c));
+        b.setTextColor(primary ? ColorStateList.valueOf(VodTheme.ACCENT_DARK) : VodTheme.secondaryBtnText());
+        b.setFocusable(true);
+        b.setClickable(true);
+        b.setFocusableInTouchMode(false);
+        VodTheme.attachFocusScale(b, 1.06f, 0f);
+        return b;
+    }
+
+    private static String downloadLabel(VodDownloadManager.Task t) {
+        if (t == null) return "";
+        String title = t.title == null ? "" : t.title;
+        String ep = t.epName == null ? "" : t.epName;
+        if (title.isEmpty()) return ep;
+        return ep.isEmpty() ? title : title + " · " + ep;
+    }
+
+    /** 刷新下载列表（从管理器取最新任务快照）。状态 / 进度就地重绑，不打断当前焦点。 */
+    private void refreshDownloads(boolean force) {
+        if (downloadsView == null || dlAdapter == null) return;
+        List<VodDownloadManager.Task> now = VodDownloadManager.get(getContext()).tasks();
+        dlAdapter.applyTasks(now);
+        boolean empty = now.isEmpty();
+        downloadsEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
+        dlList.setVisibility(empty ? View.GONE : View.VISIBLE);
+        updateDownloadsSummary(now);
+    }
+
+    private void updateDownloadsSummary(List<VodDownloadManager.Task> list) {
+        if (downloadsSummary == null) return;
+        if (list == null) list = new ArrayList<>();
+        if (list.isEmpty()) {
+            downloadsSummary.setText("下载到本机的视频会显示在这里，断网也能离线播放");
+            return;
+        }
+        int done = 0, running = 0, queued = 0, failed = 0;
+        long bytes = 0;
+        for (VodDownloadManager.Task t : list) {
+            if (t.state == VodDownloadManager.ST_DONE) {
+                done++;
+                bytes += t.bytesTotal > 0 ? t.bytesTotal : t.bytesDone;
+            } else if (t.state == VodDownloadManager.ST_RUNNING) running++;
+            else if (t.state == VodDownloadManager.ST_QUEUED) queued++;
+            else failed++;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("共 ").append(list.size()).append(" 个任务");
+        if (done > 0) sb.append(" · 已完成 ").append(done).append(" 集（").append(VodDownloadManager.fmtBytes(bytes)).append("）");
+        if (running + queued > 0) sb.append(" · 下载中 ").append(running + queued);
+        if (failed > 0) sb.append(" · 失败 ").append(failed);
+        downloadsSummary.setText(sb.toString());
+    }
+
+    private boolean focusFirstDownloadRow() {
+        return focusDownloadRow(0, 0, null);
+    }
+
+    /** 聚焦下载列表第 pos 行（wantId 非空时优先按任务 id 定位）的第 col 个按钮（0 主按钮 / 1 删除）。 */
+    private boolean focusDownloadRow(final int pos, final int col, final String wantId) {
+        if (dlList == null || dlAdapter == null || dlAdapter.getItemCount() == 0) return false;
+        int start = wantId == null ? -1 : dlAdapter.indexOfId(wantId);
+        if (start < 0) start = Math.max(0, Math.min(pos, dlAdapter.getItemCount() - 1));
+        dlList.scrollToPosition(start);
+        final int fPos = start;
+        dlList.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!downloadsMode || dlAdapter == null || dlAdapter.getItemCount() == 0) return;
+                int p = wantId == null ? -1 : dlAdapter.indexOfId(wantId);
+                if (p < 0) p = Math.max(0, Math.min(fPos, dlAdapter.getItemCount() - 1));
+                RecyclerView.ViewHolder vh = dlList.findViewHolderForAdapterPosition(p);
+                if (vh instanceof DownloadVH) {
+                    ((DownloadVH) vh).focusButton(col);
+                    return;
+                }
+                dlList.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!downloadsMode || dlAdapter == null || dlAdapter.getItemCount() == 0) return;
+                        int p2 = wantId == null ? -1 : dlAdapter.indexOfId(wantId);
+                        if (p2 < 0) p2 = Math.max(0, Math.min(fPos, dlAdapter.getItemCount() - 1));
+                        RecyclerView.ViewHolder vh2 = dlList.findViewHolderForAdapterPosition(p2);
+                        if (vh2 instanceof DownloadVH) ((DownloadVH) vh2).focusButton(col);
+                        else dlList.requestFocus();
+                    }
+                }, 90L);
+            }
+        });
+        return true;
+    }
+
+    /** 下载标签页：显示离线下载任务列表。 */
+    private void showDownloads() {
+        showDownloads(true);
+    }
+
+    private void showDownloads(final boolean focusContent) {
+        if (downloadsView == null) return;
+        if (mineMode) {
+            mineMode = false;
+            sourcesView.setVisibility(View.GONE);
+        }
+        historyMode = false;
+        downloadsMode = true;
+        pendingFocusGrid = false;
+        grid.setVisibility(View.GONE);
+        stateBox.setVisibility(View.GONE);
+        sourcesView.setVisibility(View.GONE);
+        downloadsView.setVisibility(View.VISIBLE);
+        refreshNavSelection();
+        refreshDownloads(true);
+        if (focusContent) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!downloadsMode || liveMode || settingsMode) return;
+                    if (!focusFirstDownloadRow()) focusSelectedNavPill();
+                }
+            });
+        }
+    }
+
+    /** 离开下载标签页（回到影视分类网格）。 */
+    private void leaveDownloads() {
+        if (!downloadsMode) return;
+        downloadsMode = false;
+        if (downloadsView != null) downloadsView.setVisibility(View.GONE);
+        grid.setVisibility(View.VISIBLE);
+        sourcesView.setVisibility(View.GONE);
+        refreshNavSelection();
+        rebuildRows();
+        syncStateBox();
+    }
+
+    /** 从通知「已下载完成」进入：直接切到下载栏目。 */
+    public void openDownloadsFromOutside() {
+        if (detailVisible) showBrowse();
+        if (liveMode) exitLive();
+        if (settingsMode) exitSettings(true);
+        if (mineMode) leaveMine();
+        if (historyMode) leaveHistory();
+        showDownloads(true);
+    }
+
+    /** 任务被取消 / 删除后：等列表重绑完成，把丢掉的焦点拉回下载列表（列表为空则回到「下载」胶囊）。 */
+    private final Runnable dlRefocusTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!downloadsMode || liveMode || settingsMode || detailVisible) return;
+            View f = dlList == null ? null : dlList.findFocus();
+            if (f != null) return;
+            if (dlAdapter == null || dlAdapter.getItemCount() == 0) {
+                focusSelectedNavPill();
+            } else {
+                focusDownloadRow(0, 0, null);
+            }
+        }
+    };
+
+    private void refocusDownloadsSoon() {
+        main.removeCallbacks(dlRefocusTask);
+        main.postDelayed(dlRefocusTask, 160L);
+    }
+
+    private void onDownloadPrimary(final VodDownloadManager.Task t) {
+        if (t == null) return;
+        final VodDownloadManager mgr = VodDownloadManager.get(getContext());
+        if (t.state == VodDownloadManager.ST_RUNNING || t.state == VodDownloadManager.ST_QUEUED) {
+            AppDialog.message(getContext(), "取消下载",
+                    "确定取消《" + downloadLabel(t) + "》的下载吗？\n已下载的部分会被删除，之后可在详情页重新下载。", "取消下载",
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            mgr.remove(t.id);
+                            Ui.toast(getContext(), "已取消下载");
+                            refocusDownloadsSoon();
+                        }
+                    });
+        } else if (t.state == VodDownloadManager.ST_FAILED) {
+            mgr.retry(t.id);
+            Ui.toast(getContext(), "正在重试下载");
+        } else if (t.state == VodDownloadManager.ST_DONE) {
+            if (!t.fileExists()) {
+                Ui.toast(getContext(), "本地文件已丢失，请删除后重新下载");
+                return;
+            }
+            playDownloaded(t);
+        }
+    }
+
+    private void onDownloadDelete(final VodDownloadManager.Task t) {
+        if (t == null) return;
+        final VodDownloadManager mgr = VodDownloadManager.get(getContext());
+        if (t.state == VodDownloadManager.ST_DONE) {
+            AppDialog.message(getContext(), "删除下载",
+                    "确定删除《" + downloadLabel(t) + "》吗？\n本机上的视频文件会一并删除，无法恢复。", "删除",
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            mgr.remove(t.id);
+                            Ui.toast(getContext(), "已删除下载");
+                            refocusDownloadsSoon();
+                        }
+                    });
+        } else {
+            mgr.remove(t.id);
+            Ui.toast(getContext(), "已删除下载任务");
+            refocusDownloadsSoon();
+        }
+    }
+
+    /** 离线播放已下载视频：同片 / 同线路 / 同来源的全部已完成剧集按集数顺序连播。 */
+    private void playDownloaded(VodDownloadManager.Task t) {
+        if (t == null || !t.fileExists()) return;
+        List<VodDownloadManager.Task> group = VodDownloadManager.get(getContext()).doneGroup(t);
+        if (group.isEmpty()) group.add(t);
+        ArrayList<String> names = new ArrayList<>();
+        ArrayList<String> urls = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < group.size(); i++) {
+            VodDownloadManager.Task g = group.get(i);
+            String nm = g.epName == null || g.epName.isEmpty() ? "第 " + (g.epIndex + 1) + " 集" : g.epName;
+            names.add(nm);
+            urls.add("file://" + g.filePath);
+            if (g.id.equals(t.id)) start = i;
+        }
+        Intent i = new Intent(getContext(), VodPlayerActivity.class);
+        i.putExtra(VodPlayerActivity.EXTRA_TITLE, t.title == null ? "" : t.title);
+        i.putExtra(VodPlayerActivity.EXTRA_FROM, "已下载");
+        i.putExtra(VodPlayerActivity.EXTRA_EP_NAMES, names);
+        i.putExtra(VodPlayerActivity.EXTRA_EP_URLS, urls);
+        i.putExtra(VodPlayerActivity.EXTRA_EP_INDEX, start);
+        i.putExtra(VodPlayerActivity.EXTRA_VOD_ID, t.vodId == null ? "" : t.vodId);
+        i.putExtra(VodPlayerActivity.EXTRA_SOURCE_KEY, "local");
+        i.putExtra(VodPlayerActivity.EXTRA_SOURCE_NAME, "已下载");
+        i.putExtra(VodPlayerActivity.EXTRA_PIC, t.pic == null ? "" : t.pic);
+        Log.w(TAG, "vod download play " + t.title + " ep=" + (start + 1) + "/" + urls.size() + " file=" + t.filePath);
+        getContext().startActivity(i);
     }
 
     private void addKbdHint(LinearLayout parent, Context c, String[] keys, String label) {
@@ -1150,11 +1474,66 @@ public class VodTabView extends FrameLayout {
         groupScroll.addView(groupRow, new HorizontalScrollView.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
-        // episodes
+        // episodes header: 选集 label + 「下载全集 / 下载本片」chip
+        epHeadRow = new LinearLayout(c);
+        epHeadRow.setOrientation(LinearLayout.HORIZONTAL);
+        epHeadRow.setGravity(Gravity.CENTER_VERTICAL);
         epLabel = Ui.tv(c, "选集", 13f, AppTheme.c(0xFF8BB0E5), 600);
-        LinearLayout.LayoutParams ellp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        epHeadRow.addView(epLabel, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        dlBtn = new TextView(c);
+        dlBtn.setText("↓ 下载全集");
+        Ui.textSize(dlBtn, 12.5f);
+        dlBtn.setTypeface(Ui.font(c, 600));
+        dlBtn.setIncludeFontPadding(false);
+        dlBtn.setSingleLine(true);
+        dlBtn.setGravity(Gravity.CENTER);
+        dlBtn.setPadding(Ui.dp(c, 14), Ui.dp(c, 7), Ui.dp(c, 14), Ui.dp(c, 7));
+        dlBtn.setBackground(VodTheme.chipBg(c));
+        dlBtn.setTextColor(new ColorStateList(
+                new int[][]{
+                        new int[]{android.R.attr.state_focused},
+                        new int[]{android.R.attr.state_pressed},
+                        new int[]{}
+                },
+                new int[]{VodTheme.ACCENT_DARK, VodTheme.ACCENT_DARK, VodTheme.ACCENT}));
+        dlBtn.setFocusable(true);
+        dlBtn.setClickable(true);
+        dlBtn.setFocusableInTouchMode(false);
+        dlBtn.setVisibility(View.GONE);
+        dlBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmDownloadGroup();
+            }
+        });
+        dlBtn.setOnKeyListener(new OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                    focusSelectedGroupChip();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (!epItems.isEmpty()) focusEpisode(0);
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    focusSelectedGroupChip();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
+                return false;
+            }
+        });
+        LinearLayout.LayoutParams dblp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        dblp.leftMargin = Ui.dp(c, 10);
+        epHeadRow.addView(dlBtn, dblp);
+
+        LinearLayout.LayoutParams ellp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         ellp.topMargin = Ui.dp(c, 10);
-        rightCol.addView(epLabel, ellp);
+        rightCol.addView(epHeadRow, ellp);
 
         epArea = new FrameLayout(c);
         LinearLayout.LayoutParams ealp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
@@ -1299,6 +1678,9 @@ public class VodTabView extends FrameLayout {
         }
         if (sourcesView != null) {
             sourcesView.setPadding(side + insetLeft, Ui.dp(c, compact ? 10 : 18), side + insetRight, Ui.dp(c, compact ? 6 : 8) + insetBottom);
+        }
+        if (downloadsView != null) {
+            downloadsView.setPadding(side + insetLeft, Ui.dp(c, compact ? 10 : 18), side + insetRight, Ui.dp(c, compact ? 6 : 8) + insetBottom);
         }
         if (mineActionsBox != null) {
             mineActionsBox.setSpacing(Ui.dp(c, compact ? 8 : 12), Ui.dp(c, compact ? 8 : 12));
@@ -1538,6 +1920,7 @@ public class VodTabView extends FrameLayout {
         String id;
         if (liveMode) id = NAV_LIVE;
         else if (mineMode) id = NAV_MINE;
+        else if (downloadsMode) id = NAV_DOWNLOADS;
         else if (historyMode) id = NAV_HISTORY;
         else {
             id = selectedClassId == null ? NAV_ALL : selectedClassId;
@@ -1574,21 +1957,21 @@ public class VodTabView extends FrameLayout {
                 }).start();
     }
 
-    /** Keeps 选集 label + episode grid as the last two children of rightCol (order: groupScroll, epLabel, epArea). */
+    /** Keeps 选集标题行 + episode grid as the last two children of rightCol (order: groupScroll, epHeadRow, epArea). */
     private void ensureEpisodesInRightCol() {
-        if (epLabel.getParent() != rightCol) {
-            detachFromParent(epLabel);
-            rightCol.addView(epLabel, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        if (epHeadRow.getParent() != rightCol) {
+            detachFromParent(epHeadRow);
+            rightCol.addView(epHeadRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         }
         if (epArea.getParent() != rightCol) {
             detachFromParent(epArea);
             rightCol.addView(epArea, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         }
-        if (rightCol.indexOfChild(epLabel) < rightCol.indexOfChild(groupScroll)) {
-            detachFromParent(epLabel);
-            rightCol.addView(epLabel, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        if (rightCol.indexOfChild(epHeadRow) < rightCol.indexOfChild(groupScroll)) {
+            detachFromParent(epHeadRow);
+            rightCol.addView(epHeadRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         }
-        if (rightCol.indexOfChild(epArea) < rightCol.indexOfChild(epLabel)) {
+        if (rightCol.indexOfChild(epArea) < rightCol.indexOfChild(epHeadRow)) {
             detachFromParent(epArea);
             rightCol.addView(epArea, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         }
@@ -1617,7 +2000,7 @@ public class VodTabView extends FrameLayout {
             ensureEpisodesInRightCol();
             LinearLayout.LayoutParams ellp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             ellp.topMargin = Ui.dp(c, 8);
-            epLabel.setLayoutParams(ellp);
+            epHeadRow.setLayoutParams(ellp);
             LinearLayout.LayoutParams ealp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             ealp.topMargin = Ui.dp(c, 4);
             epArea.setLayoutParams(ealp);
@@ -1687,9 +2070,9 @@ public class VodTabView extends FrameLayout {
                 clp.topMargin = Ui.dp(c, 14);
                 detailView.addView(contentRow, idx, clp);
             }
-            LinearLayout.LayoutParams ellp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams ellp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             ellp.topMargin = Ui.dp(c, 10);
-            epLabel.setLayoutParams(ellp);
+            epHeadRow.setLayoutParams(ellp);
             LinearLayout.LayoutParams ealp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
             ealp.topMargin = Ui.dp(c, 8);
             epArea.setLayoutParams(ealp);
@@ -1740,6 +2123,21 @@ public class VodTabView extends FrameLayout {
     public void onShown() {
         if (detailVisible) return;
         startAutoDiscover(false);
+        if (downloadsMode) {
+            // 下载栏目：从播放器 / 后台返回时刷新任务列表并保住 Downloads 列表内的焦点
+            refreshDownloads(true);
+            if (downloadsView != null) downloadsView.setVisibility(View.VISIBLE);
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!downloadsMode || liveMode || settingsMode || detailVisible) return;
+                    View f = dlList == null ? null : dlList.findFocus();
+                    if (f != null) return;
+                    if (!focusFirstDownloadRow()) focusSelectedNavPill();
+                }
+            });
+            return;
+        }
         if (!loadedOnce && state != ST_LOADING) {
             pendingFocusGrid = !historyMode;
             loadFirstPage(true);
@@ -1811,6 +2209,10 @@ public class VodTabView extends FrameLayout {
             focusFirstMineAction();
             return;
         }
+        if (downloadsMode) {
+            if (!focusFirstDownloadRow()) focusSelectedNavPill();
+            return;
+        }
         if (historyMode) {
             if (!focusFirstContentCard()) focusSelectedNavPill();
             return;
@@ -1829,6 +2231,7 @@ public class VodTabView extends FrameLayout {
         if (liveMode) return new NavLoc(LOC_LIVE, null, null);
         if (settingsMode) return new NavLoc(LOC_SETTINGS, null, null);
         if (mineMode) return new NavLoc(LOC_MINE, null, null);
+        if (downloadsMode) return new NavLoc(LOC_DOWNLOADS, null, null);
         if (historyMode) return new NavLoc(LOC_HISTORY, null, null);
         return new NavLoc(LOC_VOD, selectedClassId, selectedClassName);
     }
@@ -1895,6 +2298,19 @@ public class VodTabView extends FrameLayout {
             focusSelectedNavPill();
             return;
         }
+        if (LOC_DOWNLOADS.equals(loc.mode)) {
+            if (liveMode) exitLive();
+            if (settingsMode) exitSettings(true);
+            historyMode = false;
+            showDownloads(false);
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    focusSelectedNavPill();
+                }
+            });
+            return;
+        }
         if (LOC_MINE.equals(loc.mode)) {
             if (liveMode) exitLive();
             if (settingsMode) exitSettings(true);
@@ -1919,6 +2335,7 @@ public class VodTabView extends FrameLayout {
         if (liveMode) exitLive();
         if (settingsMode) exitSettings(true);
         if (mineMode) leaveMine();
+        if (downloadsMode) leaveDownloads();
         if (historyMode) leaveHistory();
         boolean sameClass = loc.classId == null ? selectedClassId == null : loc.classId.equals(selectedClassId);
         if (sameClass && loadedOnce) {
@@ -1970,6 +2387,11 @@ public class VodTabView extends FrameLayout {
                 focusSelectedNavPill();
                 return true;
             }
+            if (downloadsMode) {
+                leaveDownloads();
+                focusSelectedNavPill();
+                return true;
+            }
             if (historyMode) {
                 leaveHistory();
                 focusSelectedNavPill();
@@ -1989,6 +2411,11 @@ public class VodTabView extends FrameLayout {
             focusSelectedNavPill();
             return true;
         }
+        if (downloadsMode) {
+            leaveDownloads();
+            focusSelectedNavPill();
+            return true;
+        }
         if (historyMode) {
             leaveHistory();
             focusSelectedNavPill();
@@ -2003,10 +2430,12 @@ public class VodTabView extends FrameLayout {
         detailFromSearch = false;
         if (liveMode) exitLive();
         if (settingsMode) exitSettings(true);
-        if (mineMode || historyMode) {
+        if (mineMode || historyMode || downloadsMode) {
             mineMode = false;
             historyMode = false;
+            downloadsMode = false;
             sourcesView.setVisibility(View.GONE);
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
             grid.setVisibility(View.VISIBLE);
             refreshNavSelection();
             rebuildRows();
@@ -2023,8 +2452,10 @@ public class VodTabView extends FrameLayout {
             loadMoreError = null;
             mineMode = false;
             historyMode = false;
+            downloadsMode = false;
             grid.setVisibility(View.VISIBLE);
             sourcesView.setVisibility(View.GONE);
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
             items.clear();
             allClasses.clear();
             topClasses.clear();
@@ -2127,19 +2558,24 @@ public class VodTabView extends FrameLayout {
         navRow.removeAllViews();
         navPills.clear();
         navIds.clear();
+        // 直播固定在最前；默认进入的推荐栏目仍由 selectedClassId == null 决定，不受标签顺序影响
+        addNavPill("直播", NAV_LIVE);
         addNavPill("推荐", NAV_ALL);
         addNavPill("历史", NAV_HISTORY);
         Set<String> seenLabels = new HashSet<>();
+        int addedClasses = 0;
         for (VodApi.VodClass vc : topClasses) {
             if (vc.id.isEmpty() || vc.name.isEmpty()) continue;
             String label = topPillLabel(vc);
             if (!seenLabels.add(label)) continue;
+            if (addedClasses >= MAX_TOP_PILLS) break;
             addNavPill(label, vc.id);
+            addedClasses++;
         }
         if (!topClasses.isEmpty() && allClasses.size() > topClasses.size() + 1) {
             addNavPill("全部分类", NAV_MORE);
         }
-        addNavPill("直播", NAV_LIVE);
+        addNavPill("下载", NAV_DOWNLOADS);
         addNavPill("我的源", NAV_MINE);
         addNavPill("设置", NAV_SETTINGS);
         refreshNavSelection();
@@ -2209,8 +2645,9 @@ public class VodTabView extends FrameLayout {
         if (NAV_LIVE.equals(id)) return liveMode;
         if (NAV_SETTINGS.equals(id)) return settingsMode;
         if (NAV_MINE.equals(id)) return mineMode && !liveMode && !settingsMode;
-        if (NAV_HISTORY.equals(id)) return historyMode && !liveMode && !settingsMode && !mineMode;
-        if (liveMode || settingsMode || mineMode || historyMode) return false;
+        if (NAV_DOWNLOADS.equals(id)) return downloadsMode && !liveMode && !settingsMode;
+        if (NAV_HISTORY.equals(id)) return historyMode && !liveMode && !settingsMode && !mineMode && !downloadsMode;
+        if (liveMode || settingsMode || mineMode || historyMode || downloadsMode) return false;
         if (NAV_ALL.equals(id)) return selectedClassId == null;
         if (NAV_MORE.equals(id)) return selectedClassId != null && !classInTopNav();
         if (id.equals(selectedClassId)) return true;
@@ -2246,6 +2683,7 @@ public class VodTabView extends FrameLayout {
             if (NAV_LIVE.equals(id)) target = new NavLoc(LOC_LIVE, null, null);
             else if (NAV_SETTINGS.equals(id)) target = new NavLoc(LOC_SETTINGS, null, null);
             else if (NAV_HISTORY.equals(id)) target = new NavLoc(LOC_HISTORY, null, null);
+            else if (NAV_DOWNLOADS.equals(id)) target = new NavLoc(LOC_DOWNLOADS, null, null);
             else if (NAV_MINE.equals(id)) target = new NavLoc(LOC_MINE, null, null);
             else target = new NavLoc(LOC_VOD, NAV_ALL.equals(id) ? null : id, NAV_ALL.equals(id) ? "全部" : label);
             pushCurrentNav(target);
@@ -2265,7 +2703,19 @@ public class VodTabView extends FrameLayout {
             showHistory();
             return;
         }
+        if (NAV_DOWNLOADS.equals(id)) {
+            if (mineMode) {
+                mineMode = false;
+                sourcesView.setVisibility(View.GONE);
+            }
+            showDownloads();
+            return;
+        }
         if (NAV_MINE.equals(id)) {
+            if (downloadsMode) {
+                downloadsMode = false;
+                if (downloadsView != null) downloadsView.setVisibility(View.GONE);
+            }
             showMine();
             main.post(new Runnable() {
                 @Override
@@ -2287,6 +2737,13 @@ public class VodTabView extends FrameLayout {
             historyMode = false;
             refreshNavSelection();
         }
+        boolean wasDownloads = downloadsMode;
+        if (wasDownloads) {
+            downloadsMode = false;
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
+            grid.setVisibility(View.VISIBLE);
+            refreshNavSelection();
+        }
         if (NAV_ALL.equals(id)) {
             if (selectedClassId == null && state == ST_READY && loadedOnce) {
                 rebuildRows();
@@ -2301,7 +2758,7 @@ public class VodTabView extends FrameLayout {
             loadFirstPage(false);
             return;
         }
-        if (!wasMine && !wasHistory && id.equals(selectedClassId)) {
+        if (!wasMine && !wasHistory && !wasDownloads && id.equals(selectedClassId)) {
             if (!focusFirstContentCard()) focusSelectedNavPill();
             return;
         }
@@ -2322,6 +2779,10 @@ public class VodTabView extends FrameLayout {
         if (mineMode) {
             mineMode = false;
             sourcesView.setVisibility(View.GONE);
+        }
+        if (downloadsMode) {
+            downloadsMode = false;
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
         }
         historyMode = true;
         pendingFocusGrid = false;
@@ -2353,6 +2814,10 @@ public class VodTabView extends FrameLayout {
 
     private void showMine() {
         boolean first = !mineMode;
+        if (downloadsMode) {
+            downloadsMode = false;
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
+        }
         mineMode = true;
         historyMode = false;
         grid.setVisibility(View.GONE);
@@ -2578,6 +3043,11 @@ public class VodTabView extends FrameLayout {
             Ui.toast(getContext(), "已刷新观看历史");
             return;
         }
+        if (NAV_DOWNLOADS.equals(id)) {
+            refreshDownloads(true);
+            Ui.toast(getContext(), "已刷新下载列表");
+            return;
+        }
         pendingFocusGrid = true;
         VodApi.clearPageCache();
         if (NAV_ALL.equals(id)) {
@@ -2604,6 +3074,10 @@ public class VodTabView extends FrameLayout {
             focusFirstMineAction();
             return;
         }
+        if (downloadsMode) {
+            if (!focusFirstDownloadRow()) focusSelectedNavPill();
+            return;
+        }
         if (historyMode) {
             if (!focusFirstContentCard()) focusSelectedNavPill();
             return;
@@ -2621,7 +3095,7 @@ public class VodTabView extends FrameLayout {
 
     private void syncStateBox() {
         if (stateBox == null) return;
-        if (mineMode || historyMode) {
+        if (mineMode || historyMode || downloadsMode) {
             stateBox.setVisibility(View.GONE);
             stateBoxKind = -1;
             return;
@@ -2856,7 +3330,7 @@ public class VodTabView extends FrameLayout {
     /** Touch / swipe-up infinite scroll: loads the next page once the bottom of the grid is near. */
     private void maybeLoadMoreOnScroll() {
         if (state != ST_READY || loadingMore || loadMoreError != null || source == null) return;
-        if (mineMode || historyMode || liveMode || settingsMode || detailVisible) return;
+        if (mineMode || historyMode || downloadsMode || liveMode || settingsMode || detailVisible) return;
         if (page >= pageCount || rows.isEmpty()) return;
         if (!(grid.getLayoutManager() instanceof LinearLayoutManager)) return;
         LinearLayoutManager lm = (LinearLayoutManager) grid.getLayoutManager();
@@ -2872,7 +3346,7 @@ public class VodTabView extends FrameLayout {
 
     private void loadMore(int col, int anchorMainPos, final boolean fromScroll) {
         if (state != ST_READY || loadingMore || page >= pageCount || source == null) return;
-        if (historyMode) return;
+        if (historyMode || downloadsMode) return;
         loadMoreAnchorCol = Math.max(0, Math.min(gridSpan - 1, col));
         loadMoreFromShown = mainShownCount();
         loadMoreAnchorRow = anchorMainPos >= 0 ? rowIndexForMainPos(anchorMainPos) : -1;
@@ -3313,6 +3787,8 @@ public class VodTabView extends FrameLayout {
         rows.clear();
         if (mineMode) {
             // 我的源：rows 留空，由 sourcesView 接管
+        } else if (downloadsMode) {
+            // 下载：rows 留空，由 downloadsView 接管
         } else if (historyMode) {
             buildHistoryRows();
         } else {
@@ -3500,7 +3976,7 @@ public class VodTabView extends FrameLayout {
 
     private boolean canRestoreGridFocus(int pos) {
         if (grid == null || !grid.isShown() || grid.getVisibility() != View.VISIBLE) return false;
-        if (detailVisible || liveMode || settingsMode || mineMode || historyMode) return false;
+        if (detailVisible || liveMode || settingsMode || mineMode || historyMode || downloadsMode) return false;
         if (state != ST_READY || pos < 0 || pos >= rows.size()) return false;
         return rows.get(pos).type == ROW_CARD;
     }
@@ -3805,6 +4281,10 @@ public class VodTabView extends FrameLayout {
         if (settingsMode) exitSettings(true);
         mineMode = false;
         historyMode = false;
+        if (downloadsMode) {
+            downloadsMode = false;
+            if (downloadsView != null) downloadsView.setVisibility(View.GONE);
+        }
         sourcesView.setVisibility(View.GONE);
         grid.setVisibility(View.VISIBLE);
         autoSwitchCount = 0;
@@ -4322,7 +4802,12 @@ public class VodTabView extends FrameLayout {
                         return true;
                     }
                     if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        if (idx + 1 < groupChips.size()) groupChips.get(idx + 1).requestFocus();
+                        if (idx + 1 < groupChips.size()) {
+                            groupChips.get(idx + 1).requestFocus();
+                        } else if (dlBtn != null && dlBtn.getVisibility() == View.VISIBLE) {
+                            // 线路行最右端按 →：进入「下载全集 / 下载本片」按钮
+                            dlBtn.requestFocus();
+                        }
                         return true;
                     }
                     return false;
@@ -4364,18 +4849,21 @@ public class VodTabView extends FrameLayout {
             epGrid.setVisibility(View.VISIBLE);
             epAdapter.notifyDataSetChanged();
             epGrid.scrollToPosition(0);
+            refreshDetailDlButton();
         } else {
             detailGroupLabel.setText("播放线路");
             showEpisodesMessage("正在获取剧集列表…", false);
             epLoadingBox.setVisibility(View.VISIBLE);
             epGrid.setVisibility(View.GONE);
             epAdapter.notifyDataSetChanged();
+            refreshDetailDlButton();
         }
     }
 
     private void showEpisodesMessage(String msg, boolean retry) {
         epItems.clear();
         epAdapter.notifyDataSetChanged();
+        refreshDetailDlButton();
         epLabel.setFocusable(retry);
         epLabel.setClickable(retry);
         epLabel.setTextColor(AppTheme.c(0xFF9BB9DF));
@@ -4466,6 +4954,123 @@ public class VodTabView extends FrameLayout {
         i.putExtra(VodPlayerActivity.EXTRA_SOURCE_NAME, detailSourceObj == null ? "" : detailSourceObj.name);
         i.putExtra(VodPlayerActivity.EXTRA_PIC, detailItem.pic == null ? "" : detailItem.pic);
         getContext().startActivity(i);
+    }
+
+    // ================================================================ 详情页 · 下载视频
+
+    /** 刷新详情页「下载全集 / 下载本片」按钮文案：按当前线路已下载 / 正在下载 / 失败的集数显示。 */
+    private void refreshDetailDlButton() {
+        if (dlBtn == null) return;
+        VodItem it = detailItem;
+        if (it == null || epItems.isEmpty() || currentGroupIndex < 0 || currentGroupIndex >= it.groups.size()) {
+            dlBtn.setVisibility(View.GONE);
+            return;
+        }
+        String sk = detailSourceObj == null ? "" : detailSourceObj.key;
+        String from = it.groups.get(currentGroupIndex).from == null ? "" : it.groups.get(currentGroupIndex).from;
+        String vid = it.vodId == null ? "" : it.vodId;
+        VodDownloadManager mgr = VodDownloadManager.get(getContext());
+        int total = epItems.size();
+        int done = 0, active = 0, failed = 0;
+        for (int i = 0; i < total; i++) {
+            VodDownloadManager.Task t = mgr.findTask(vid, sk, from, i);
+            if (t == null) continue;
+            if (t.state == VodDownloadManager.ST_DONE && t.fileExists()) done++;
+            else if (t.state == VodDownloadManager.ST_RUNNING || t.state == VodDownloadManager.ST_QUEUED) active++;
+            else if (t.state == VodDownloadManager.ST_FAILED) failed++;
+        }
+        dlBtn.setVisibility(View.VISIBLE);
+        if (done >= total) {
+            dlBtn.setText(total > 1 ? "已下载全集" : "已下载");
+        } else if (done > 0 || active > 0) {
+            // 已下载 done 集 + 下载中 active 集：提示剩余可下载集数
+            int left = Math.max(0, total - done - active);
+            dlBtn.setText(left > 0 ? "↓ 下载剩余 " + left + " 集" : (active > 0 ? "下载中 " + active + " 集…" : "↓ 下载全集"));
+        } else if (failed > 0) {
+            dlBtn.setText("↓ 重试下载 " + failed + " 集");
+        } else {
+            dlBtn.setText(total > 1 ? "↓ 下载全集" : "↓ 下载本片");
+        }
+    }
+
+    /** 详情页下载按钮：确认后把当前线路的全部剧集加入离线下载队列（已下载 / 正在下载的自动跳过）。 */
+    private void confirmDownloadGroup() {
+        final VodItem it = detailItem;
+        if (it == null || currentGroupIndex < 0 || currentGroupIndex >= it.groups.size() || epItems.isEmpty()) {
+            Ui.toast(getContext(), "暂无可下载的剧集");
+            return;
+        }
+        final VodItem.PlayGroup g = it.groups.get(currentGroupIndex);
+        final VodDownloadManager mgr = VodDownloadManager.get(getContext());
+        final List<VodDownloadManager.Request> reqs = new ArrayList<>();
+        int done = 0, active = 0;
+        for (int i = 0; i < epItems.size(); i++) {
+            VodItem.Episode ep = epItems.get(i);
+            String url = ep.url == null ? "" : ep.url.trim();
+            if (url.isEmpty()) continue;
+            VodDownloadManager.Request r = new VodDownloadManager.Request();
+            r.vodId = it.vodId == null ? "" : it.vodId;
+            r.title = it.name == null ? "" : it.name;
+            r.pic = it.pic == null ? "" : it.pic;
+            r.sourceKey = detailSourceObj == null ? "" : detailSourceObj.key;
+            r.sourceName = detailSourceObj == null ? (it.sourceName == null ? "" : it.sourceName) : detailSourceObj.name;
+            r.fromName = g.from == null ? "" : g.from;
+            r.epName = ep.name == null ? "" : ep.name;
+            r.url = url;
+            r.epIndex = i;
+            r.epTotal = epItems.size();
+            VodDownloadManager.Task ex = mgr.findTask(r.vodId, r.sourceKey, r.fromName, r.epIndex);
+            if (ex != null) {
+                if (ex.state == VodDownloadManager.ST_DONE && ex.fileExists()) {
+                    // 已下载完成：跳过（若线路地址变化需要重下，可先在「下载」栏目删除旧任务）
+                    if (!ex.url.equals(url)) reqs.add(r); else { done++; continue; }
+                } else if (ex.state == VodDownloadManager.ST_RUNNING || ex.state == VodDownloadManager.ST_QUEUED) {
+                    if (!ex.url.equals(url)) reqs.add(r); else { active++; continue; }
+                } else {
+                    // 失败任务：按当前地址重新入队（add 会原地重试并置顶）
+                    reqs.add(r);
+                }
+            } else {
+                reqs.add(r);
+            }
+        }
+        String lineName = g.from == null || g.from.isEmpty() ? "默认线路" : g.from;
+        if (reqs.isEmpty()) {
+            if (done > 0) Ui.toast(getContext(), "本线路 " + done + " 集已全部下载，可在「下载」栏目离线播放");
+            else if (active > 0) Ui.toast(getContext(), "本线路 " + active + " 集正在下载中，可在「下载」栏目查看进度");
+            else Ui.toast(getContext(), "暂无可下载的剧集");
+            return;
+        }
+        StringBuilder msg = new StringBuilder();
+        msg.append("将下载《").append(it.name).append("》「").append(lineName).append("」的 ")
+                .append(reqs.size()).append(" 集视频到本机，下载完成后断网也能离线播放。");
+        if (done > 0) msg.append("\n· 已下载的 ").append(done).append(" 集将自动跳过");
+        if (active > 0) msg.append("\n· 正在下载的 ").append(active).append(" 集保持原有任务");
+        msg.append("\n\n下载期间可在「下载」栏目查看进度、取消或播放。");
+        AppDialog.message(getContext(), "下载视频", msg.toString(), "开始下载", new Runnable() {
+            @Override
+            public void run() {
+                int queued = 0, skippedDone = 0, skippedActive = 0, invalid = 0;
+                for (VodDownloadManager.Request r : reqs) {
+                    int res = mgr.add(r);
+                    if (res == VodDownloadManager.ADD_QUEUED) queued++;
+                    else if (res == VodDownloadManager.ADD_ALREADY_DONE) skippedDone++;
+                    else if (res == VodDownloadManager.ADD_ALREADY_ACTIVE) skippedActive++;
+                    else invalid++;
+                }
+                StringBuilder sb = new StringBuilder();
+                if (queued > 0) sb.append("已加入下载队列 ").append(queued).append(" 集");
+                if (skippedDone > 0) sb.append(sb.length() > 0 ? "，" : "").append(skippedDone).append(" 集已下载");
+                if (skippedActive > 0) sb.append(sb.length() > 0 ? "，" : "").append(skippedActive).append(" 集正在下载");
+                if (invalid > 0) sb.append(sb.length() > 0 ? "，" : "").append(invalid).append(" 集地址无效");
+                if (sb.length() == 0) sb.append("没有可下载的剧集");
+                sb.append("，可在「下载」栏目查看");
+                Ui.toast(getContext(), sb.toString());
+                Log.w(TAG, "vod download enqueue " + it.name + " from=" + g.from + " queued=" + queued
+                        + " done=" + skippedDone + " active=" + skippedActive + " invalid=" + invalid);
+                refreshDetailDlButton();
+            }
+        });
     }
 
     private void openHistory(VodRepository.HistoryEntry h) {
@@ -4567,6 +5172,16 @@ public class VodTabView extends FrameLayout {
                 if (isDescendant(groupScroll, f)) {
                     if (code == KeyEvent.KEYCODE_DPAD_UP) {
                         detailBack.requestFocus();
+                        return true;
+                    }
+                    if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        if (!epItems.isEmpty()) focusEpisode(0);
+                        return true;
+                    }
+                }
+                if (epHeadRow != null && isDescendant(epHeadRow, f)) {
+                    if (code == KeyEvent.KEYCODE_DPAD_UP) {
+                        focusSelectedGroupChip();
                         return true;
                     }
                     if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
@@ -5103,6 +5718,196 @@ public class VodTabView extends FrameLayout {
             this.host = host;
             this.current = current;
             this.badge = badge;
+        }
+    }
+
+    // ================================================================ 下载任务列表
+
+    private class DownloadAdapter extends RecyclerView.Adapter<DownloadVH> {
+        private final List<VodDownloadManager.Task> items = new ArrayList<>();
+
+        /** 更新任务快照：任务集合 / 顺序不变时只重绑内容（保留焦点），否则整表刷新。 */
+        void applyTasks(List<VodDownloadManager.Task> now) {
+            List<VodDownloadManager.Task> src = now == null ? new ArrayList<VodDownloadManager.Task>() : now;
+            boolean sameIds = items.size() == src.size();
+            if (sameIds) {
+                for (int i = 0; i < src.size(); i++) {
+                    if (!items.get(i).id.equals(src.get(i).id)) {
+                        sameIds = false;
+                        break;
+                    }
+                }
+            }
+            items.clear();
+            items.addAll(src);
+            if (sameIds) {
+                for (int i = 0; i < items.size(); i++) notifyItemChanged(i);
+            } else {
+                notifyDataSetChanged();
+            }
+        }
+
+        int indexOfId(String id) {
+            if (id == null) return -1;
+            for (int i = 0; i < items.size(); i++) {
+                if (id.equals(items.get(i).id)) return i;
+            }
+            return -1;
+        }
+
+        @NonNull
+        @Override
+        public DownloadVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            final Context c = parent.getContext();
+            LinearLayout row = new LinearLayout(c);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(VodTheme.sourceRowBg(c));
+            row.setPadding(Ui.dp(c, 16), Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 12));
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Ui.dp(c, 8);
+            row.setLayoutParams(lp);
+
+            LinearLayout texts = new LinearLayout(c);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+            tlp.rightMargin = Ui.dp(c, 12);
+            row.addView(texts, tlp);
+
+            TextView title = Ui.tv(c, "", 14f, VodTheme.TEXT, 600);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            texts.addView(title, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+            TextView status = Ui.tv(c, "", 11.5f, VodTheme.MUTED, 400);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            slp.topMargin = Ui.dp(c, 4);
+            texts.addView(status, slp);
+
+            TextView primary = makeRowButton(c, true);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            plp.rightMargin = Ui.dp(c, 8);
+            row.addView(primary, plp);
+
+            TextView delete = makeRowButton(c, false);
+            delete.setText("删除");
+            row.addView(delete, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+
+            final DownloadVH vh = new DownloadVH(row, title, status, primary, delete);
+            primary.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (vh.task != null) onDownloadPrimary(vh.task);
+                }
+            });
+            delete.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (vh.task != null) onDownloadDelete(vh.task);
+                }
+            });
+            OnKeyListener keys = new OnKeyListener() {
+                @Override
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                    boolean dirKey = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                            || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
+                    if (!dirKey) return false;
+                    if (event.getRepeatCount() > 0) return true;
+                    int p = vh.getBindingAdapterPosition();
+                    if (p < 0 || dlAdapter == null || p >= dlAdapter.getItemCount()) return false;
+                    boolean isPrimary = v == vh.primary;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        if (!isPrimary) vh.primary.requestFocus();
+                        return true;
+                    }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        if (isPrimary) vh.delete.requestFocus();
+                        return true;
+                    }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        if (p == 0) focusSelectedNavPill();
+                        else focusDownloadRow(p - 1, isPrimary ? 0 : 1, null);
+                        return true;
+                    }
+                    // DPAD_DOWN
+                    if (p >= dlAdapter.getItemCount() - 1) listener.onExitToNav();
+                    else focusDownloadRow(p + 1, isPrimary ? 0 : 1, null);
+                    return true;
+                }
+            };
+            primary.setOnKeyListener(keys);
+            delete.setOnKeyListener(keys);
+            return vh;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull DownloadVH h, int position) {
+            if (position < 0 || position >= items.size()) return;
+            VodDownloadManager.Task t = items.get(position);
+            h.task = t;
+            Context c = h.itemView.getContext();
+            h.title.setText(downloadLabel(t));
+            boolean done = t.state == VodDownloadManager.ST_DONE;
+            boolean running = t.state == VodDownloadManager.ST_RUNNING;
+            boolean queued = t.state == VodDownloadManager.ST_QUEUED;
+            if (done) {
+                long size = Math.max(t.bytesTotal, t.bytesDone);
+                h.status.setText("已完成 · " + VodDownloadManager.fmtBytes(size)
+                        + (t.fileExists() ? " · 可离线播放" : " · 本地文件已丢失"));
+                h.status.setTextColor(t.fileExists() ? VodTheme.OK : VodTheme.BAD);
+                h.primary.setText("播放");
+            } else if (running) {
+                StringBuilder sb = new StringBuilder();
+                sb.append("下载中 ").append(t.percent()).append("%");
+                if (t.unitsTotal > 0) sb.append(" · ").append(t.unitsDone).append("/").append(t.unitsTotal).append(" 片");
+                sb.append(" · ").append(VodDownloadManager.fmtBytes(t.bytesDone));
+                if (t.bytesTotal > 0) sb.append(" / ").append(VodDownloadManager.fmtBytes(t.bytesTotal));
+                h.status.setText(sb.toString());
+                h.status.setTextColor(VodTheme.ACCENT_BRIGHT);
+                h.primary.setText("取消");
+            } else if (queued) {
+                h.status.setText("排队中，等待下载…");
+                h.status.setTextColor(VodTheme.ACCENT_BRIGHT);
+                h.primary.setText("取消");
+            } else {
+                String err = t.error == null || t.error.isEmpty() ? "网络错误" : t.error;
+                h.status.setText("下载失败：" + err);
+                h.status.setTextColor(VodTheme.BAD);
+                h.primary.setText("重试");
+            }
+            boolean accent = done || (!running && !queued);
+            if (accent) {
+                h.primary.setBackground(VodTheme.primaryBtnBg(c));
+                h.primary.setTextColor(ColorStateList.valueOf(VodTheme.ACCENT_DARK));
+            } else {
+                h.primary.setBackground(VodTheme.secondaryBtnBg(c));
+                h.primary.setTextColor(VodTheme.secondaryBtnText());
+            }
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+    }
+
+    private static class DownloadVH extends RecyclerView.ViewHolder {
+        final TextView title, status, primary, delete;
+        VodDownloadManager.Task task;
+
+        DownloadVH(View itemView, TextView title, TextView status, TextView primary, TextView delete) {
+            super(itemView);
+            this.title = title;
+            this.status = status;
+            this.primary = primary;
+            this.delete = delete;
+        }
+
+        void focusButton(int col) {
+            View v = col == 1 ? delete : primary;
+            if (v != null) v.requestFocus();
         }
     }
 

@@ -1,0 +1,1445 @@
+package com.livetv.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.net.ConnectException;
+import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.net.UnknownHostException;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * 影视离线下载引擎（纯 HttpURLConnection，无额外依赖）。
+ *
+ * 支持两类地址：
+ *  - 直连 mp4 / mkv / webm / mov / flv / ts：流式写入应用专属目录；
+ *  - HLS m3u8（含主播放列表自动选最高码率、相对路径、AES-128 分片解密、EXT-X-MAP 初始化分片、
+ *    EXT-X-BYTERANGE）：最多 4 个分片并行下载，按顺序拼接为单个 video.ts / video.mp4，可被本地播放器直接播放。
+ *
+ * 下载文件存放在应用专属外部目录 Android/data/<pkg>/files/Movies/downloads/<taskId>/video.<ext>，
+ * 无需存储权限；卸载应用时随之清理。任务列表用 SharedPreferences + JSON 持久化。
+ */
+public final class VodDownloadManager {
+
+    private static final String TAG = "LiveTV";
+    private static final String PREFS = "livetv_downloads";
+    private static final String K_TASKS = "tasks";
+
+    public static final int ST_QUEUED = 0;
+    public static final int ST_RUNNING = 1;
+    public static final int ST_DONE = 2;
+    public static final int ST_FAILED = 3;
+
+    /** add() 的返回值。 */
+    public static final int ADD_QUEUED = 0;
+    public static final int ADD_ALREADY_DONE = 1;
+    public static final int ADD_ALREADY_ACTIVE = 2;
+    public static final int ADD_INVALID = 3;
+
+    /** 同时下载的任务数（每个 HLS 任务内部再并行 4 个分片）。 */
+    private static final int MAX_ACTIVE = 2;
+    private static final int HLS_WORKERS = 4;
+    private static final int HLS_WINDOW = 8;
+    private static final int MAX_PLAYLIST_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_SEGMENT_BYTES = 64 * 1024 * 1024;
+    private static final int MAX_MAP_BYTES = 32 * 1024 * 1024;
+    private static final int MAX_KEY_BYTES = 4096;
+
+    private static VodDownloadManager instance;
+
+    public static synchronized VodDownloadManager get(Context c) {
+        if (instance == null) instance = new VodDownloadManager(c.getApplicationContext());
+        return instance;
+    }
+
+    public interface Listener {
+        /** 任务列表 / 进度 / 状态发生变化（主线程回调）。 */
+        void onDownloadsChanged();
+    }
+
+    /** 入队请求：一个视频的一集。 */
+    public static class Request {
+        public String vodId = "";
+        public String title = "";
+        public String pic = "";
+        public String sourceKey = "";
+        public String sourceName = "";
+        public String fromName = "";
+        public String epName = "";
+        public String url = "";
+        public int epIndex = 0;
+        public int epTotal = 1;
+    }
+
+    /** 一个下载任务（文档顺序即界面展示顺序：新任务排在最前）。 */
+    public static class Task {
+        public String id = "";
+        public String vodId = "";
+        public String title = "";
+        public String pic = "";
+        public String sourceKey = "";
+        public String sourceName = "";
+        public String fromName = "";
+        public String epName = "";
+        public String url = "";
+        public int epIndex = 0;
+        public int epTotal = 1;
+        public volatile int state = ST_QUEUED;
+        public volatile long bytesDone = 0;
+        public volatile long bytesTotal = 0;
+        public volatile int unitsDone = 0;
+        public volatile int unitsTotal = 0;
+        public volatile String error = "";
+        public volatile String filePath = "";
+        public long createdAt = 0;
+
+        /** 0..100 的进度（HLS 按分片数，直连按字节数）。 */
+        public int percent() {
+            if (state == ST_DONE) return 100;
+            if (unitsTotal > 0) return Math.max(0, Math.min(100, unitsDone * 100 / unitsTotal));
+            if (bytesTotal > 0) return (int) Math.max(0, Math.min(100, bytesDone * 100 / bytesTotal));
+            return 0;
+        }
+
+        public boolean fileExists() {
+            String p = filePath;
+            return p != null && !p.isEmpty() && new File(p).isFile();
+        }
+
+        public boolean isLocalReady() {
+            return state == ST_DONE && fileExists();
+        }
+
+        JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("id", nz(id));
+                o.put("vodId", nz(vodId));
+                o.put("title", nz(title));
+                o.put("pic", nz(pic));
+                o.put("sourceKey", nz(sourceKey));
+                o.put("sourceName", nz(sourceName));
+                o.put("fromName", nz(fromName));
+                o.put("epName", nz(epName));
+                o.put("url", nz(url));
+                o.put("epIndex", epIndex);
+                o.put("epTotal", epTotal);
+                o.put("state", state);
+                o.put("bytesDone", bytesDone);
+                o.put("bytesTotal", bytesTotal);
+                o.put("unitsDone", unitsDone);
+                o.put("unitsTotal", unitsTotal);
+                o.put("error", nz(error));
+                o.put("filePath", state == ST_DONE ? nz(filePath) : "");
+                o.put("createdAt", createdAt);
+            } catch (Throwable ignored) {}
+            return o;
+        }
+
+        static Task fromJson(JSONObject o) {
+            Task t = new Task();
+            t.id = o.optString("id", "");
+            t.vodId = o.optString("vodId", "");
+            t.title = o.optString("title", "");
+            t.pic = o.optString("pic", "");
+            t.sourceKey = o.optString("sourceKey", "");
+            t.sourceName = o.optString("sourceName", "");
+            t.fromName = o.optString("fromName", "");
+            t.epName = o.optString("epName", "");
+            t.url = o.optString("url", "");
+            t.epIndex = o.optInt("epIndex", 0);
+            t.epTotal = o.optInt("epTotal", 1);
+            t.state = o.optInt("state", ST_QUEUED);
+            t.bytesDone = o.optLong("bytesDone", 0L);
+            t.bytesTotal = o.optLong("bytesTotal", 0L);
+            t.unitsDone = o.optInt("unitsDone", 0);
+            t.unitsTotal = o.optInt("unitsTotal", 0);
+            t.error = o.optString("error", "");
+            t.filePath = o.optString("filePath", "");
+            t.createdAt = o.optLong("createdAt", 0L);
+            return t;
+        }
+    }
+
+    private final Context app;
+    private final SharedPreferences sp;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Object lock = new Object();
+    private final Object dispatchLock = new Object();
+    private final List<Task> tasks = new ArrayList<>();
+    private final Map<String, Runner> active = new HashMap<>();
+    private final ExecutorService pool = Executors.newFixedThreadPool(MAX_ACTIVE);
+    private final ExecutorService cleanup = Executors.newSingleThreadExecutor();
+    private volatile Listener listener;
+    private boolean dispatchPending = false;
+
+    // 仅主线程读写
+    private boolean serviceRunning = false;
+    private long lastServicePush = 0L;
+    private int doneSinceService = 0;
+    private String lastDoneTitle = "";
+
+    private final Runnable dispatchRunnable = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (dispatchLock) {
+                dispatchPending = false;
+            }
+            Listener l = listener;
+            if (l != null) {
+                try {
+                    l.onDownloadsChanged();
+                } catch (Throwable t) {
+                    Log.w(TAG, "download listener error", t);
+                }
+            }
+            updateService();
+        }
+    };
+
+    private VodDownloadManager(Context app) {
+        this.app = app;
+        this.sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        load();
+        cleanupOrphans();
+    }
+
+    // ================================================================ public API
+
+    public void setListener(Listener l) {
+        listener = l;
+    }
+
+    public void clearListener(Listener l) {
+        if (listener == l) listener = null;
+    }
+
+    /** 下载任务快照（仅用于界面展示）：按剧名分组、集数升序排列，同一部剧按第 1、2、3… 集显示。 */
+    public List<Task> tasks() {
+        List<Task> out;
+        synchronized (lock) {
+            out = new ArrayList<>(tasks);
+        }
+        Collections.sort(out, new Comparator<Task>() {
+            @Override
+            public int compare(Task a, Task b) {
+                int c = nz(a.title).compareTo(nz(b.title));
+                if (c != 0) return c;
+                c = Integer.compare(a.epIndex, b.epIndex);
+                if (c != 0) return c;
+                return Long.compare(b.createdAt, a.createdAt);
+            }
+        });
+        return out;
+    }
+
+    /** 下载根目录（应用专属外部存储，失败时退回内部存储）。 */
+    public File baseDir() {
+        File base = null;
+        try {
+            base = app.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+        } catch (Throwable ignored) {}
+        if (base == null) base = new File(app.getFilesDir(), "movies");
+        File dir = new File(base, "downloads");
+        if (!dir.exists()) {
+            try {
+                dir.mkdirs();
+            } catch (Throwable ignored) {}
+        }
+        return dir;
+    }
+
+    /** 入队一个视频（单集）：同集已下载返回 ADD_ALREADY_DONE，正在排队 / 下载返回 ADD_ALREADY_ACTIVE。 */
+    public int add(Request r) {
+        if (r == null || r.url == null || r.url.trim().isEmpty()) return ADD_INVALID;
+        String id = makeId(r);
+        if (id.isEmpty()) return ADD_INVALID;
+        synchronized (lock) {
+            Task ex = findLocked(id);
+            if (ex != null) {
+                if (ex.state == ST_DONE) {
+                    if (ex.fileExists()) return ADD_ALREADY_DONE;
+                    // 本地文件丢失：按失败任务重新排队
+                    resetForQueue(ex);
+                    tasks.remove(ex);
+                    tasks.add(0, ex);
+                    persistLocked();
+                    scheduleLocked();
+                    notifyChanged();
+                    return ADD_QUEUED;
+                }
+                if (ex.state == ST_RUNNING || ex.state == ST_QUEUED) return ADD_ALREADY_ACTIVE;
+                // 失败任务：原地重试并置顶
+                resetForQueue(ex);
+                ex.url = r.url;
+                tasks.remove(ex);
+                tasks.add(0, ex);
+                persistLocked();
+                scheduleLocked();
+                notifyChanged();
+                return ADD_QUEUED;
+            }
+            Task t = new Task();
+            t.id = id;
+            t.vodId = nz(r.vodId);
+            t.title = nz(r.title);
+            t.pic = nz(r.pic);
+            t.sourceKey = nz(r.sourceKey);
+            t.sourceName = nz(r.sourceName);
+            t.fromName = nz(r.fromName);
+            t.epName = nz(r.epName);
+            t.url = r.url.trim();
+            t.epIndex = r.epIndex;
+            t.epTotal = Math.max(1, r.epTotal);
+            t.createdAt = System.currentTimeMillis();
+            tasks.add(0, t);
+            persistLocked();
+            scheduleLocked();
+            notifyChanged();
+            return ADD_QUEUED;
+        }
+    }
+
+    /** 查找同集任务（任意状态），不存在返回 null。任务 id 含播放地址，因此按字段匹配。 */
+    public Task findTask(String vodId, String sourceKey, String fromName, int epIndex) {
+        String v = nz(vodId);
+        String sk = nz(sourceKey);
+        String fn = nz(fromName);
+        synchronized (lock) {
+            for (Task t : tasks) {
+                if (t.epIndex == epIndex && eq(nz(t.vodId), v) && eq(nz(t.sourceKey), sk) && eq(nz(t.fromName), fn)) {
+                    return t;
+                }
+            }
+            return null;
+        }
+    }
+
+    /** 失败任务重试（保留原位置）。 */
+    public void retry(String id) {
+        if (id == null) return;
+        synchronized (lock) {
+            Task t = findLocked(id);
+            if (t == null || t.state != ST_FAILED) return;
+            resetForQueue(t);
+            persistLocked();
+            scheduleLocked();
+            notifyChanged();
+        }
+    }
+
+    /** 取消 / 删除任务并清理本地文件（所有状态通用）。 */
+    public void remove(String id) {
+        if (id == null) return;
+        boolean hasRunner = false;
+        synchronized (lock) {
+            Task t = findLocked(id);
+            if (t == null) return;
+            tasks.remove(t);
+            Runner r = active.get(id);
+            if (r != null) {
+                hasRunner = true;
+                r.cancel();
+            }
+            persistLocked();
+            notifyChanged();
+        }
+        if (!hasRunner) cleanupDir(id);
+    }
+
+    /** 同片同线路下所有已完成的剧集（按集数排序），用于把已下载剧集作为一个播放列表离线连播。 */
+    public List<Task> doneGroup(Task t) {
+        List<Task> out = new ArrayList<>();
+        if (t == null) return out;
+        synchronized (lock) {
+            for (Task x : tasks) {
+                if (x.state == ST_DONE && x.fileExists()
+                        && eq(x.vodId, t.vodId) && eq(x.sourceKey, t.sourceKey) && eq(x.fromName, t.fromName)) {
+                    out.add(x);
+                }
+            }
+        }
+        Collections.sort(out, new Comparator<Task>() {
+            @Override
+            public int compare(Task a, Task b) {
+                int c = Integer.compare(a.epIndex, b.epIndex);
+                return c != 0 ? c : Long.compare(a.createdAt, b.createdAt);
+            }
+        });
+        return out;
+    }
+
+    public boolean hasActiveTasks() {
+        synchronized (lock) {
+            return !active.isEmpty();
+        }
+    }
+
+    // ================================================================ persistence / queue
+
+    private void load() {
+        synchronized (lock) {
+            tasks.clear();
+            String json = sp.getString(K_TASKS, null);
+            boolean changed = false;
+            if (json != null && !json.isEmpty()) {
+                try {
+                    JSONArray arr = new JSONArray(json);
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        Task t = Task.fromJson(o);
+                        if (t.id.isEmpty()) continue;
+                        if (findLocked(t.id) != null) continue;
+                        if (t.state == ST_RUNNING || t.state == ST_QUEUED) {
+                            // 上次进程退出时未完成的任务：转为失败，可由用户一键重试
+                            t.state = ST_FAILED;
+                            t.error = "下载被中断，可重试";
+                            t.unitsDone = 0;
+                            t.bytesDone = 0;
+                            changed = true;
+                        } else if (t.state == ST_DONE) {
+                            if (!t.fileExists()) {
+                                t.state = ST_FAILED;
+                                t.error = "本地文件已丢失，可重试";
+                                t.filePath = "";
+                                changed = true;
+                            } else if (t.bytesDone <= 0) {
+                                // 旧版本记录没有保存大小：从本机文件补齐，列表里才能显示占用空间
+                                long len = 0L;
+                                try {
+                                    len = new File(t.filePath).length();
+                                } catch (Throwable ignored) {}
+                                if (len > 0) {
+                                    t.bytesDone = len;
+                                    t.bytesTotal = Math.max(t.bytesTotal, len);
+                                    changed = true;
+                                }
+                            }
+                        } else if (t.state != ST_FAILED) {
+                            t.state = ST_FAILED;
+                            t.error = "下载中断，可重试";
+                            changed = true;
+                        }
+                        tasks.add(t);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "downloads load failed", t);
+                }
+            }
+            if (changed) persistLocked();
+        }
+    }
+
+    private void persistLocked() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (Task t : tasks) arr.put(t.toJson());
+            sp.edit().putString(K_TASKS, arr.toString()).apply();
+        } catch (Throwable t) {
+            Log.w(TAG, "downloads persist failed", t);
+        }
+    }
+
+    private Task findLocked(String id) {
+        for (Task t : tasks) {
+            if (eq(t.id, id)) return t;
+        }
+        return null;
+    }
+
+    private static void resetForQueue(Task t) {
+        t.state = ST_QUEUED;
+        t.error = "";
+        t.filePath = "";
+        t.bytesDone = 0;
+        t.bytesTotal = 0;
+        t.unitsDone = 0;
+        t.unitsTotal = 0;
+    }
+
+    private void scheduleLocked() {
+        for (int i = 0; i < tasks.size() && active.size() < MAX_ACTIVE; i++) {
+            Task t = tasks.get(i);
+            if (t.state != ST_QUEUED || active.containsKey(t.id)) continue;
+            t.state = ST_RUNNING;
+            t.error = "";
+            t.bytesDone = 0;
+            t.bytesTotal = 0;
+            t.unitsDone = 0;
+            t.unitsTotal = 0;
+            Runner r = new Runner(t);
+            active.put(t.id, r);
+            try {
+                pool.execute(r);
+            } catch (Throwable e) {
+                active.remove(t.id);
+                t.state = ST_FAILED;
+                t.error = "无法启动下载";
+                persistLocked();
+            }
+        }
+    }
+
+    private void notifyChanged() {
+        synchronized (dispatchLock) {
+            if (dispatchPending) return;
+            dispatchPending = true;
+        }
+        main.post(dispatchRunnable);
+    }
+
+    /** 主线程：同步前台服务通知（没有活动任务时收尾并视情况发完成通知）。 */
+    private void updateService() {
+        int activeCount = 0;
+        int pctSum = 0;
+        String title = "";
+        int done = 0;
+        String lastTitle = "";
+        synchronized (lock) {
+            for (Task t : tasks) {
+                if (t.state == ST_RUNNING) {
+                    activeCount++;
+                    pctSum += t.percent();
+                    if (title.isEmpty()) title = epLine(t);
+                }
+            }
+            done = doneSinceService;
+            lastTitle = lastDoneTitle;
+            if (activeCount == 0) {
+                doneSinceService = 0;
+                lastDoneTitle = "";
+            }
+        }
+        try {
+            if (activeCount > 0) {
+                int pct = Math.max(0, Math.min(99, pctSum / activeCount));
+                String tTitle = "正在下载 " + activeCount + " 个视频";
+                long now = System.currentTimeMillis();
+                if (!serviceRunning) {
+                    serviceRunning = true;
+                    lastServicePush = now;
+                    VodDownloadService.start(app, tTitle, title, pct);
+                } else if (now - lastServicePush >= 700L) {
+                    lastServicePush = now;
+                    VodDownloadService.progress(app, tTitle, title, pct);
+                }
+            } else if (serviceRunning) {
+                serviceRunning = false;
+                lastServicePush = 0L;
+                if (done > 0) {
+                    String nTitle = done > 1 ? "已下载完成 " + done + " 个视频" : "《" + lastTitle + "》已下载完成";
+                    VodDownloadService.complete(app, nTitle, "可在「下载」栏目离线播放");
+                } else {
+                    VodDownloadService.cancel(app);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "download service update failed", t);
+        }
+    }
+
+    // ================================================================ directory helpers
+
+    private File taskDir(String id) {
+        return new File(baseDir(), id);
+    }
+
+    private void cleanupDir(final String id) {
+        try {
+            cleanup.execute(new Runnable() {
+                @Override
+                public void run() {
+                    deleteTree(taskDir(id));
+                }
+            });
+        } catch (Throwable ignored) {
+            deleteTree(taskDir(id));
+        }
+    }
+
+    /** 启动时清理不属于任何任务的残留下载目录（上次进程被杀 / 取消后遗留的临时文件）。 */
+    private void cleanupOrphans() {
+        try {
+            cleanup.execute(new Runnable() {
+                @Override
+                public void run() {
+                    File[] kids = null;
+                    try {
+                        kids = baseDir().listFiles();
+                    } catch (Throwable ignored) {}
+                    if (kids == null) return;
+                    for (File k : kids) {
+                        if (k == null || !k.isDirectory()) continue;
+                        String name = k.getName();
+                        synchronized (lock) {
+                            if (findLocked(name) != null) continue;
+                        }
+                        deleteTree(k);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void deleteTree(File f) {
+        if (f == null) return;
+        try {
+            if (f.isDirectory()) {
+                File[] kids = f.listFiles();
+                if (kids != null) {
+                    for (File k : kids) deleteTree(k);
+                }
+            }
+            f.delete();
+        } catch (Throwable ignored) {}
+    }
+
+    private static String epLine(Task t) {
+        if (t == null) return "";
+        String title = nz(t.title);
+        String ep = nz(t.epName);
+        if (title.isEmpty()) return ep;
+        if (ep.isEmpty()) return title;
+        return title + " · " + ep;
+    }
+
+    // ================================================================ ids / small utils
+
+    private static String makeId(Request r) {
+        String url = r.url == null ? "" : r.url.trim();
+        if (url.isEmpty()) return "";
+        return makeIdRaw(nz(r.vodId), nz(r.sourceKey), nz(r.fromName), r.epIndex, url);
+    }
+
+    private static String makeIdRaw(String vodId, String sourceKey, String fromName, int epIndex, String url) {
+        String key = nz(vodId) + "|" + nz(sourceKey) + "|" + nz(fromName) + "|" + epIndex + "|" + nz(url);
+        try {
+            MessageDigest md = MessageDigest.getInstance("MD5");
+            byte[] d = md.digest(key.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 12; i++) sb.append(String.format(Locale.ROOT, "%02x", d[i]));
+            return sb.toString();
+        } catch (Throwable t) {
+            return Integer.toHexString(key.hashCode());
+        }
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static boolean eq(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    private static String friendly(Throwable t) {
+        Throwable c = t;
+        while ((c instanceof ExecutionException || c instanceof RuntimeException) && c.getCause() != null && c.getCause() != c) {
+            c = c.getCause();
+        }
+        if (c instanceof Cancelled) return "已取消";
+        if (c instanceof UnknownHostException) return "网络不可用或域名无法解析";
+        if (c instanceof SocketTimeoutException) return "连接超时";
+        if (c instanceof ConnectException) return "无法连接服务器";
+        String m = c.getMessage() == null ? "" : c.getMessage().trim();
+        if (m.isEmpty()) m = c.getClass().getSimpleName();
+        if (m.length() > 64) m = m.substring(0, 64) + "…";
+        return m;
+    }
+
+    static String fmtBytes(long b) {
+        if (b <= 0) return "0 B";
+        if (b < 1024) return b + " B";
+        double kb = b / 1024.0;
+        if (kb < 1024) return String.format(Locale.ROOT, "%.1f KB", kb);
+        double mb = kb / 1024.0;
+        if (mb < 1024) return String.format(Locale.ROOT, "%.1f MB", mb);
+        return String.format(Locale.ROOT, "%.2f GB", mb / 1024.0);
+    }
+
+    // ================================================================ exceptions / models
+
+    private static final class Cancelled extends Exception {
+        Cancelled() {
+            super("cancelled");
+        }
+    }
+
+    private static final class Variant {
+        String url;
+        long bandwidth;
+        long area;
+    }
+
+    private static final class Seg {
+        int index;
+        long seq;
+        String url;
+        String range;
+        String keyUri;
+        String keyIvHex;
+    }
+
+    private static final Pattern ATTR = Pattern.compile("([A-Za-z0-9-]+)=(\"[^\"]*\"|[^,]*)");
+
+    private static Map<String, String> parseAttrs(String s) {
+        Map<String, String> out = new HashMap<>();
+        if (s == null) return out;
+        Matcher m = ATTR.matcher(s);
+        while (m.find()) {
+            String k = m.group(1);
+            String v = m.group(2) == null ? "" : m.group(2).trim();
+            if (k != null) out.put(k.toUpperCase(Locale.ROOT), unquote(v));
+        }
+        return out;
+    }
+
+    private static String unquote(String v) {
+        if (v == null) return "";
+        String s = v.trim();
+        if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) s = s.substring(1, s.length() - 1);
+        return s;
+    }
+
+    private static String lowerPath(String url) {
+        String u = url == null ? "" : url.toLowerCase(Locale.ROOT);
+        int q = u.indexOf('?');
+        if (q >= 0) u = u.substring(0, q);
+        int h = u.indexOf('#');
+        if (h >= 0) u = u.substring(0, h);
+        return u;
+    }
+
+    private static boolean isHlsUrl(String url) {
+        return url != null && lowerPath(url).contains(".m3u8");
+    }
+
+    // ================================================================ runner
+
+    private final class Runner implements Runnable {
+        final Task task;
+        final Set<HttpURLConnection> conns = Collections.synchronizedSet(new HashSet<HttpURLConnection>());
+        final Map<String, byte[]> keys = new HashMap<>();
+        volatile boolean cancelled = false;
+        long lastNotify = 0L;
+
+        Runner(Task t) {
+            this.task = t;
+        }
+
+        void cancel() {
+            cancelled = true;
+            disconnectAll();
+        }
+
+        void disconnectAll() {
+            List<HttpURLConnection> snap;
+            synchronized (conns) {
+                snap = new ArrayList<>(conns);
+                conns.clear();
+            }
+            for (HttpURLConnection c : snap) {
+                try {
+                    c.disconnect();
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        void checkCancelled() throws Cancelled {
+            if (cancelled || Thread.currentThread().isInterrupted()) throw new Cancelled();
+        }
+
+        void progress(boolean force) {
+            if (cancelled) return;
+            long now = System.currentTimeMillis();
+            if (!force && now - lastNotify < 420L) return;
+            lastNotify = now;
+            notifyChanged();
+        }
+
+        @Override
+        public void run() {
+            boolean completed = false;
+            try {
+                download();
+                completed = true;
+                synchronized (lock) {
+                    if (!cancelled && tasks.contains(task)) {
+                        task.state = ST_DONE;
+                        task.error = "";
+                        task.bytesTotal = Math.max(task.bytesTotal, task.bytesDone);
+                        persistLocked();
+                    } else {
+                        completed = false;
+                    }
+                }
+            } catch (Cancelled c) {
+                // 用户取消 / 删除：静默收尾
+            } catch (Throwable t) {
+                if (!cancelled) {
+                    Log.w(TAG, "vod download failed [" + task.title + " " + task.epName + "] " + t, t);
+                    synchronized (lock) {
+                        if (tasks.contains(task)) {
+                            task.state = ST_FAILED;
+                            task.error = friendly(t);
+                            persistLocked();
+                        }
+                    }
+                }
+            } finally {
+                disconnectAll();
+                if (cancelled) deleteTree(taskDir(task.id));
+                synchronized (lock) {
+                    // 只有当前 Runner 仍是该任务登记的 Runner 时才移除
+                    Runner cur = active.get(task.id);
+                    if (cur == this) {
+                        active.remove(task.id);
+                        if (completed) {
+                            doneSinceService++;
+                            lastDoneTitle = nz(task.title);
+                        }
+                        scheduleLocked();
+                    }
+                }
+                notifyChanged();
+            }
+        }
+
+        // ------------------------------------------------------------ main flow
+
+        private void download() throws Exception {
+            File dir = taskDir(task.id);
+            deleteTree(dir);
+            if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("无法创建下载目录");
+            task.bytesDone = 0;
+            task.bytesTotal = 0;
+            task.unitsDone = 0;
+            task.unitsTotal = 0;
+            checkCancelled();
+            String resolved = resolveUrl(task.url);
+            checkCancelled();
+            if (resolved == null || resolved.isEmpty()) throw new IOException("无法解析视频地址");
+            Log.w(TAG, "vod download start " + task.title + " " + task.epName + " → " + resolved);
+            if (isHlsUrl(resolved)) {
+                downloadHls(dir, resolved);
+            } else {
+                downloadDirect(dir, resolved);
+            }
+        }
+
+        private String resolveUrl(String raw) {
+            String u = raw == null ? "" : raw.trim();
+            if (u.isEmpty()) return null;
+            if (VodItem.isDirectUrl(u)) return u;
+            return VodResolver.resolve(u);
+        }
+
+        // ------------------------------------------------------------ HTTP helpers
+
+        private HttpURLConnection open(String url, String rangeHeader) throws Exception {
+            String cur = url;
+            for (int hop = 0; hop < 6; hop++) {
+                checkCancelled();
+                String rel = cur == null ? "" : cur.trim().replace(" ", "%20");
+                URL u = new URL(rel);
+                String proto = u.getProtocol() == null ? "" : u.getProtocol().toLowerCase(Locale.ROOT);
+                if (!"http".equals(proto) && !"https".equals(proto)) throw new IOException("不支持的地址协议");
+                HttpURLConnection conn = (HttpURLConnection) u.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(15000);
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("User-Agent", PlayerFactory.USER_AGENT);
+                conn.setRequestProperty("Accept", "*/*");
+                conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9");
+                conn.setRequestProperty("Accept-Encoding", "identity");
+                if (rangeHeader != null && !rangeHeader.isEmpty()) conn.setRequestProperty("Range", rangeHeader);
+                conns.add(conn);
+                int code;
+                try {
+                    code = conn.getResponseCode();
+                } catch (Exception e) {
+                    conns.remove(conn);
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {}
+                    throw e;
+                }
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conns.remove(conn);
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {}
+                    if (loc == null || loc.isEmpty()) throw new IOException("HTTP " + code + " 无跳转地址");
+                    cur = new URL(u, loc.trim().replace(" ", "%20")).toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    conns.remove(conn);
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {}
+                    throw new IOException("HTTP " + code);
+                }
+                return conn;
+            }
+            throw new IOException("重定向次数过多");
+        }
+
+        /** 完整读取一个连接后释放：keepAlive=true 只关闭流（连接回到连接池），否则断开。 */
+        private void release(HttpURLConnection conn, boolean keepAlive) {
+            if (conn == null) return;
+            conns.remove(conn);
+            if (!keepAlive) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        private long contentLength(HttpURLConnection conn) {
+            try {
+                String cl = conn.getHeaderField("Content-Length");
+                if (cl == null) return -1;
+                long v = Long.parseLong(cl.trim());
+                return v > 0 ? v : -1;
+            } catch (Throwable t) {
+                return -1;
+            }
+        }
+
+        private byte[] fetchBytes(String url, int maxBytes, String rangeHeader) throws Exception {
+            Exception last = null;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                checkCancelled();
+                HttpURLConnection conn = null;
+                boolean ok = false;
+                try {
+                    conn = open(url, rangeHeader);
+                    long expected = contentLength(conn);
+                    ByteArrayOutputStream out = new ByteArrayOutputStream(expected > 0 ? (int) Math.min(expected, 256 * 1024) : 32768);
+                    byte[] buf = new byte[16 * 1024];
+                    int total = 0;
+                    InputStream in = conn.getInputStream();
+                    try {
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            checkCancelled();
+                            if (n == 0) continue;
+                            total += n;
+                            if (total > maxBytes) throw new IOException("分片数据过大");
+                            out.write(buf, 0, n);
+                        }
+                    } finally {
+                        try {
+                            in.close();
+                        } catch (Throwable ignored) {}
+                    }
+                    if (total <= 0) throw new IOException("服务器返回空数据");
+                    if (expected > 0 && total < expected) throw new IOException("连接中断");
+                    ok = true;
+                    return out.toByteArray();
+                } catch (Cancelled c) {
+                    throw c;
+                } catch (Exception e) {
+                    if (cancelled) throw new Cancelled();
+                    last = e;
+                    if (attempt < 2) sleepQuiet(350L * (attempt + 1));
+                } finally {
+                    release(conn, ok);
+                }
+            }
+            throw last == null ? new IOException("网络错误") : last;
+        }
+
+        private String fetchText(String url) throws Exception {
+            byte[] raw = fetchBytes(url, MAX_PLAYLIST_BYTES, null);
+            String s = new String(raw, "UTF-8");
+            if (!s.isEmpty() && s.charAt(0) == '\uFEFF') s = s.substring(1);
+            return s;
+        }
+
+        private void sleepQuiet(long ms) throws Cancelled {
+            long end = System.currentTimeMillis() + ms;
+            while (true) {
+                checkCancelled();
+                long left = end - System.currentTimeMillis();
+                if (left <= 0) return;
+                try {
+                    Thread.sleep(Math.min(80L, left));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new Cancelled();
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ direct file (mp4/mkv/...)
+
+        private String extFromUrl(String url) {
+            String path = lowerPath(url);
+            String[] exts = {"mp4", "m4v", "mkv", "webm", "mov", "flv", "ts", "3gp"};
+            for (String e : exts) {
+                if (path.endsWith("." + e)) return e;
+            }
+            return "";
+        }
+
+        private String extFromContentType(String ct) {
+            String t = ct == null ? "" : ct.toLowerCase(Locale.ROOT);
+            if (t.contains("mpegurl")) return "";
+            if (t.contains("matroska")) return "mkv";
+            if (t.contains("webm")) return "webm";
+            if (t.contains("quicktime")) return "mov";
+            if (t.contains("x-flv") || t.contains("f4v")) return "flv";
+            if (t.contains("mp2t")) return "ts";
+            if (t.contains("mp4") || t.contains("m4v")) return "mp4";
+            return "";
+        }
+
+        private void downloadDirect(File dir, String url) throws Exception {
+            String ext = extFromUrl(url);
+            Exception last = null;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                checkCancelled();
+                HttpURLConnection conn = null;
+                boolean ok = false;
+                try {
+                    conn = open(url, null);
+                    String ct = "";
+                    try {
+                        ct = nz(conn.getHeaderField("Content-Type"));
+                    } catch (Throwable ignored) {}
+                    if (ct.toLowerCase(Locale.ROOT).contains("mpegurl")) {
+                        // 实际返回的是 HLS 播放列表（地址无 .m3u8 后缀）：改用分片下载
+                        try {
+                            conn.disconnect();
+                        } catch (Throwable ignored) {}
+                        conns.remove(conn);
+                        conn = null;
+                        ok = true;
+                        downloadHls(dir, url);
+                        return;
+                    }
+                    long total = contentLength(conn);
+                    task.bytesTotal = total;
+                    task.bytesDone = 0;
+                    task.unitsDone = 0;
+                    task.unitsTotal = 0;
+                    long done = 0;
+                    byte[] buf = new byte[64 * 1024];
+                    InputStream in = conn.getInputStream();
+                    // 嗅探前 16 字节：以 #EXTM3U 开头说明是伪装成普通文件的 m3u8
+                    byte[] head = new byte[16];
+                    int headLen = 0;
+                    while (headLen < head.length) {
+                        int n = in.read(head, headLen, head.length - headLen);
+                        if (n < 0) break;
+                        headLen += n;
+                    }
+                    String headStr = new String(head, 0, headLen, "UTF-8");
+                    if (headStr.startsWith("#EXTM3U")) {
+                        try {
+                            in.close();
+                        } catch (Throwable ignored) {}
+                        release(conn, false);
+                        conn = null;
+                        ok = true;
+                        downloadHls(dir, url);
+                        return;
+                    }
+                    if (ext.isEmpty()) {
+                        ext = extFromContentType(ct);
+                        if (ext.isEmpty()) ext = "mp4";
+                    }
+                    File part = new File(dir, "video." + ext + ".part");
+                    File outFile = new File(dir, "video." + ext);
+                    FileOutputStream fos = new FileOutputStream(part, false);
+                    try {
+                        if (headLen > 0) {
+                            fos.write(head, 0, headLen);
+                            done += headLen;
+                            task.bytesDone = done;
+                        }
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            checkCancelled();
+                            if (n == 0) continue;
+                            fos.write(buf, 0, n);
+                            done += n;
+                            task.bytesDone = done;
+                            progress(false);
+                        }
+                        try {
+                            fos.getFD().sync();
+                        } catch (Throwable ignored) {}
+                    } finally {
+                        try {
+                            fos.close();
+                        } catch (Throwable ignored) {}
+                        try {
+                            in.close();
+                        } catch (Throwable ignored) {}
+                    }
+                    ok = true;
+                    if (total > 0 && done < total) {
+                        throw new IOException("下载中断（" + fmtBytes(done) + " / " + fmtBytes(total) + "）");
+                    }
+                    if (done <= 0) throw new IOException("服务器返回空文件");
+                    if (outFile.exists()) outFile.delete();
+                    if (!part.renameTo(outFile)) throw new IOException("保存文件失败");
+                    task.bytesTotal = Math.max(total, done);
+                    task.bytesDone = done;
+                    task.filePath = outFile.getAbsolutePath();
+                    return;
+                } catch (Cancelled c) {
+                    throw c;
+                } catch (Exception e) {
+                    if (cancelled) throw new Cancelled();
+                    last = e;
+                    try {
+                        File[] kids = dir.listFiles();
+                        if (kids != null) {
+                            for (File k : kids) {
+                                if (k.getName().startsWith("video.") && k.getName().endsWith(".part")) k.delete();
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                    if (attempt == 0) sleepQuiet(700L);
+                } finally {
+                    release(conn, ok && last == null);
+                }
+            }
+            throw last == null ? new IOException("下载失败") : last;
+        }
+
+        // ------------------------------------------------------------ HLS (m3u8 → 单个 .ts / .mp4)
+
+        private boolean isMaster(String text) {
+            return text != null && text.contains("#EXT-X-STREAM-INF");
+        }
+
+        private Variant pickVariant(String text, String baseUrl) {
+            Variant best = null;
+            String[] lines = text.replace("\r", "").split("\n");
+            Map<String, String> pending = null;
+            for (String raw : lines) {
+                String line = raw == null ? "" : raw.trim();
+                if (line.isEmpty()) continue;
+                if (line.startsWith("#")) {
+                    String up = line.toUpperCase(Locale.ROOT);
+                    if (up.startsWith("#EXT-X-STREAM-INF:")) {
+                        pending = parseAttrs(line.substring(line.indexOf(':') + 1));
+                    }
+                    continue;
+                }
+                if (pending == null) continue;
+                Variant v = new Variant();
+                v.url = resolveUrl(baseUrl, line);
+                try {
+                    v.bandwidth = Long.parseLong(nz(pending.get("BANDWIDTH")).trim());
+                } catch (Throwable ignored) {
+                    v.bandwidth = 0;
+                }
+                String res = nz(pending.get("RESOLUTION"));
+                int x = res.indexOf('x');
+                if (x > 0) {
+                    try {
+                        v.area = Long.parseLong(res.substring(0, x).trim()) * Long.parseLong(res.substring(x + 1).trim());
+                    } catch (Throwable ignored) {}
+                }
+                if (best == null || v.bandwidth > best.bandwidth || (v.bandwidth == best.bandwidth && v.area > best.area)) {
+                    best = v;
+                }
+                pending = null;
+            }
+            return best;
+        }
+
+        private void downloadHls(File dir, String playlistUrl) throws Exception {
+            String baseUrl = playlistUrl;
+            String text = fetchText(baseUrl);
+            for (int depth = 0; depth < 2 && isMaster(text); depth++) {
+                Variant v = pickVariant(text, baseUrl);
+                if (v == null || v.url == null || v.url.isEmpty()) throw new IOException("主播放列表中没有可用清晰度");
+                baseUrl = v.url;
+                text = fetchText(baseUrl);
+            }
+            List<Seg> segs = new ArrayList<>();
+            String mapUri = null;
+            String keyMethod = null;
+            String keyUri = null;
+            String keyIv = null;
+            long mediaSeq = 0;
+            long pendLen = -1;
+            long pendOff = -1;
+            long lastRangeNext = 0;
+            String[] lines = text.replace("\r", "").split("\n");
+            for (String raw : lines) {
+                String line = raw == null ? "" : raw.trim();
+                if (line.isEmpty()) continue;
+                if (line.startsWith("#")) {
+                    String up = line.toUpperCase(Locale.ROOT);
+                    if (up.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                        try {
+                            mediaSeq = Long.parseLong(line.substring(line.indexOf(':') + 1).trim());
+                        } catch (Throwable ignored) {}
+                    } else if (up.startsWith("#EXT-X-KEY:")) {
+                        Map<String, String> at = parseAttrs(line.substring(line.indexOf(':') + 1));
+                        String method = at.get("METHOD");
+                        method = method == null ? "" : method.trim().toUpperCase(Locale.ROOT);
+                        if (method.isEmpty() || "NONE".equals(method)) {
+                            keyMethod = null;
+                            keyUri = null;
+                            keyIv = null;
+                        } else if ("AES-128".equals(method)) {
+                            keyMethod = method;
+                            String ku = nz(at.get("URI")).trim();
+                            keyUri = ku.isEmpty() ? null : resolveUrl(baseUrl, ku);
+                            keyIv = nz(at.get("IV")).trim();
+                            if (keyUri == null) throw new IOException("加密播放列表缺少密钥地址");
+                        } else {
+                            throw new IOException("不支持的加密方式 " + method);
+                        }
+                    } else if (up.startsWith("#EXT-X-MAP:")) {
+                        Map<String, String> at = parseAttrs(line.substring(line.indexOf(':') + 1));
+                        String mu = nz(at.get("URI")).trim();
+                        if (!mu.isEmpty()) mapUri = resolveUrl(baseUrl, mu);
+                    } else if (up.startsWith("#EXT-X-BYTERANGE:")) {
+                        String br = line.substring(line.indexOf(':') + 1).trim();
+                        String[] p = br.split("@");
+                        try {
+                            pendLen = Long.parseLong(p[0].trim());
+                        } catch (Throwable ignored) {
+                            pendLen = -1;
+                        }
+                        if (p.length > 1) {
+                            try {
+                                pendOff = Long.parseLong(p[1].trim());
+                            } catch (Throwable ignored) {
+                                pendOff = -1;
+                            }
+                        } else {
+                            pendOff = -1;
+                        }
+                    }
+                    continue;
+                }
+                Seg s = new Seg();
+                s.index = segs.size();
+                s.seq = mediaSeq + s.index;
+                s.url = resolveUrl(baseUrl, line);
+                if (pendLen > 0) {
+                    long start = pendOff >= 0 ? pendOff : lastRangeNext;
+                    long end = start + pendLen - 1;
+                    s.range = "bytes=" + start + "-" + end;
+                    lastRangeNext = end + 1;
+                    pendLen = -1;
+                    pendOff = -1;
+                }
+                if (keyMethod != null) {
+                    s.keyUri = keyUri;
+                    s.keyIvHex = keyIv;
+                }
+                segs.add(s);
+            }
+            if (segs.isEmpty()) throw new IOException("播放列表中没有可下载的分片");
+            final boolean fmp4 = mapUri != null;
+            final String ext = fmp4 ? "mp4" : "ts";
+            final File part = new File(dir, "video." + ext + ".part");
+            final File outFile = new File(dir, "video." + ext);
+            task.unitsTotal = segs.size();
+            task.unitsDone = 0;
+            task.bytesDone = 0;
+            task.bytesTotal = 0;
+            progress(true);
+            Log.w(TAG, "vod hls " + segs.size() + " segs, " + (fmp4 ? "fmp4" : "ts") + ", key=" + (keyMethod != null));
+
+            byte[] mapBytes = fmp4 ? fetchBytes(mapUri, MAX_MAP_BYTES, null) : null;
+            ExecutorService segPool = Executors.newFixedThreadPool(HLS_WORKERS);
+            final List<Future<byte[]>> inflight = new ArrayList<>();
+            RandomAccessFile raf = null;
+            int submitNext = 0;
+            try {
+                raf = new RandomAccessFile(part, "rw");
+                raf.setLength(0);
+                if (mapBytes != null) raf.write(mapBytes);
+                long bytesDone = mapBytes == null ? 0 : mapBytes.length;
+                int initial = Math.min(segs.size(), HLS_WINDOW);
+                for (; submitNext < initial; submitNext++) {
+                    inflight.add(submitSeg(segPool, segs.get(submitNext)));
+                }
+                int nextWrite = 0;
+                while (nextWrite < segs.size()) {
+                    checkCancelled();
+                    Future<byte[]> f = inflight.remove(0);
+                    byte[] data;
+                    try {
+                        data = f.get();
+                    } catch (CancellationException ce) {
+                        throw new Cancelled();
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new Cancelled();
+                    } catch (ExecutionException ee) {
+                        Throwable c = ee.getCause();
+                        if (c instanceof Cancelled) throw (Cancelled) c;
+                        if (c instanceof Exception) throw (Exception) c;
+                        throw new IOException(c == null || c.getMessage() == null ? "分片下载失败" : c.getMessage());
+                    }
+                    checkCancelled();
+                    if (data == null || data.length == 0) throw new IOException("分片内容为空");
+                    raf.write(data);
+                    bytesDone += data.length;
+                    task.unitsDone = ++nextWrite;
+                    task.bytesDone = bytesDone;
+                    progress(false);
+                    if (submitNext < segs.size()) {
+                        inflight.add(submitSeg(segPool, segs.get(submitNext++)));
+                    }
+                }
+                try {
+                    raf.getFD().sync();
+                } catch (Throwable ignored) {}
+            } finally {
+                for (Future<byte[]> f : inflight) {
+                    try {
+                        f.cancel(true);
+                    } catch (Throwable ignored) {}
+                }
+                try {
+                    segPool.shutdownNow();
+                } catch (Throwable ignored) {}
+                try {
+                    if (raf != null) raf.close();
+                } catch (Throwable ignored) {}
+                disconnectAll();
+            }
+            if (task.unitsDone < segs.size()) throw new IOException("下载未完成");
+            if (outFile.exists()) outFile.delete();
+            if (!part.renameTo(outFile)) throw new IOException("保存文件失败");
+            task.filePath = outFile.getAbsolutePath();
+        }
+
+        private Future<byte[]> submitSeg(ExecutorService segPool, final Seg s) {
+            return segPool.submit(new Callable<byte[]>() {
+                @Override
+                public byte[] call() throws Exception {
+                    return fetchSeg(s);
+                }
+            });
+        }
+
+        private byte[] fetchSeg(Seg s) throws Exception {
+            checkCancelled();
+            byte[] data = fetchBytes(s.url, MAX_SEGMENT_BYTES, s.range);
+            if (s.keyUri != null) {
+                byte[] key = getKey(s.keyUri);
+                byte[] iv = ivFor(s);
+                try {
+                    Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+                    c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
+                    data = c.doFinal(data);
+                } catch (Throwable e) {
+                    throw new IOException("分片解密失败");
+                }
+            }
+            return data;
+        }
+
+        private byte[] getKey(String uri) throws Exception {
+            synchronized (keys) {
+                byte[] k = keys.get(uri);
+                if (k != null) return k;
+            }
+            byte[] k = fetchBytes(uri, MAX_KEY_BYTES, null);
+            if (k == null || k.length != 16) throw new IOException("解密密钥无效");
+            synchronized (keys) {
+                keys.put(uri, k);
+            }
+            return k;
+        }
+
+        private byte[] ivFor(Seg s) {
+            byte[] iv = new byte[16];
+            String hex = s.keyIvHex;
+            if (hex != null && !hex.isEmpty()) {
+                String h = hex.trim();
+                if (h.startsWith("0x") || h.startsWith("0X")) h = h.substring(2);
+                if (h.length() > 32) h = h.substring(h.length() - 32);
+                if (h.length() >= 2) {
+                    try {
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = h.length(); i < 32; i++) sb.append('0');
+                        sb.append(h);
+                        String full = sb.toString();
+                        boolean ok = true;
+                        for (int i = 0; i < 16; i++) {
+                            int hi = Character.digit(full.charAt(i * 2), 16);
+                            int lo = Character.digit(full.charAt(i * 2 + 1), 16);
+                            if (hi < 0 || lo < 0) {
+                                ok = false;
+                                break;
+                            }
+                            iv[i] = (byte) ((hi << 4) | lo);
+                        }
+                        if (ok) return iv;
+                    } catch (Throwable ignored) {}
+                }
+            }
+            long v = s.seq;
+            for (int i = 15; i >= 8; i--) {
+                iv[i] = (byte) (v & 0xffL);
+                v >>>= 8;
+            }
+            return iv;
+        }
+
+        private String resolveUrl(String base, String rel) {
+            String r = rel == null ? "" : rel.trim();
+            try {
+                return new URL(new URL(base), r).toString();
+            } catch (Throwable t) {
+                return r;
+            }
+        }
+    }
+}
