@@ -240,6 +240,15 @@ public final class Ui {
         return s;
     }
 
+    /** 直角聚焦描边：直播预览画面去除圆角框后，聚焦时只画一圈直角高亮边（不裁剪画面）。 */
+    public static StateListDrawable focusBorderSharp(Context c) {
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_focused}, roundStroke(0x00000000, 0, ACCENT, 3.2f, c));
+        s.addState(new int[]{android.R.attr.state_pressed}, roundStroke(0x00000000, 0, ACCENT, 3.2f, c));
+        s.addState(new int[]{}, round(0x00000000, 0, c));
+        return s;
+    }
+
     /** 16dp inner card (guide cards, movie cards). */
     public static StateListDrawable smallCardBg(Context c) {
         StateListDrawable s = new StateListDrawable();
@@ -290,8 +299,11 @@ public final class Ui {
     }
 
     public static ColorStateList interactiveTextColor(int normal, int focused) {
-        // 深色主题选中态用深蓝底 + 白字；浅色主题选中态是浅蓝底，文字保持普通深色，只有聚焦 / 按下（蓝底）才用白字。
-        int selected = AppTheme.light() ? normal : focused;
+        // 浅色主题里胶囊 / 行聚焦时是浅蓝底（ACTIVE = #DCEAFF），白字会看不清，所有状态统一用普通深色文字；
+        // 深色与 2027 新年主题聚焦 / 按下时是深色底，用高亮白字。
+        if (AppTheme.light()) {
+            return new ColorStateList(new int[][]{new int[]{}}, new int[]{normal});
+        }
         return new ColorStateList(
                 new int[][]{
                         new int[]{android.R.attr.state_focused},
@@ -299,7 +311,7 @@ public final class Ui {
                         new int[]{android.R.attr.state_selected},
                         new int[]{}
                 },
-                new int[]{focused, focused, selected, normal});
+                new int[]{focused, focused, focused, normal});
     }
 
     public static TextView tv(Context c, CharSequence text, float sizeSp, int color, int weight) {

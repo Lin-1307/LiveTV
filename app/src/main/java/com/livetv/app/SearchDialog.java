@@ -1096,11 +1096,11 @@ public class SearchDialog extends Dialog {
             ilp.leftMargin = Ui.dp(c, 4);
             ilp.rightMargin = Ui.dp(c, 12);
             row.addView(ic, ilp);
-            TextView name = Ui.tv(c, kw, compact ? 14.5f : 15f, AppTheme.c(0xFFE6EEF8), 500);
+            TextView name = Ui.tv(c, kw, compact ? 14.5f : 15f, AppTheme.c(0xFFEEF3F9), 500);
             name.setIncludeFontPadding(false);
             name.setSingleLine(true);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            name.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFE6EEF8), 0xFFFFFFFF));
+            name.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFEEF3F9), 0xFFFFFFFF));
             name.setDuplicateParentStateEnabled(true);
             row.addView(name, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
             TextView go = Ui.tv(c, "搜索", compact ? 12f : 12.5f, AppTheme.c(0xFF8BB0E5), 500);

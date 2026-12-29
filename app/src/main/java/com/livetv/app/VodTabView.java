@@ -412,14 +412,7 @@ public class VodTabView extends FrameLayout {
             if (gridAdapter != null) gridAdapter.notifyDataSetChanged();
         }
         applyDetailLayout();
-        if (liveTab != null) {
-            liveTab.onConfigChanged();
-            liveTab.setPadding(insetLeft, insetTop, insetRight, insetBottom);
-        }
-        if (settingsTab != null) {
-            settingsTab.onConfigChanged();
-            settingsTab.setPadding(insetLeft, insetTop, insetRight, insetBottom);
-        }
+        applyTabPadding();
     }
 
     /**
@@ -434,14 +427,7 @@ public class VodTabView extends FrameLayout {
         applyHeaderLayout();
         applyBrowseLayout();
         applyDetailLayout();
-        if (liveTab != null) {
-            liveTab.onConfigChanged();
-            liveTab.setPadding(insetLeft, insetTop, insetRight, insetBottom);
-        }
-        if (settingsTab != null) {
-            settingsTab.onConfigChanged();
-            settingsTab.setPadding(insetLeft, insetTop, insetRight, insetBottom);
-        }
+        applyTabPadding();
     }
 
     private static void detachFromParent(View v) {
@@ -483,7 +469,6 @@ public class VodTabView extends FrameLayout {
         this.settingsTab = settings;
         if (live != null) {
             live.setVisibility(View.GONE);
-            live.setPadding(insetLeft, insetTop, insetRight, insetBottom);
             live.setOnExitUp(new Runnable() {
                 @Override
                 public void run() {
@@ -496,11 +481,28 @@ public class VodTabView extends FrameLayout {
         }
         if (settings != null) {
             settings.setVisibility(View.GONE);
-            settings.setPadding(insetLeft, insetTop, insetRight, insetBottom);
             mainArea.addView(settings, new FrameLayout.LayoutParams(
                     LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
+        applyTabPadding();
         if (pullRefView != null) mainArea.bringChildToFront(pullRefView);
+    }
+
+    /**
+     * 直播 / 设置页签的内边距：顶部只保留很小的间隙，不再叠加整段顶部 inset
+     * （状态栏 / 刘海留白由顶部导航区自己处理，重复叠加会让设置标题与直播预览上方出现一大块空白）；
+     * 左右与底部仍按系统栏 inset 留白。
+     */
+    private void applyTabPadding() {
+        Context c = getContext();
+        if (liveTab != null) {
+            liveTab.onConfigChanged();
+            liveTab.setPadding(insetLeft, Ui.dp(c, 4), insetRight, insetBottom);
+        }
+        if (settingsTab != null) {
+            settingsTab.onConfigChanged();
+            settingsTab.setPadding(insetLeft, 0, insetRight, insetBottom);
+        }
     }
 
     /**

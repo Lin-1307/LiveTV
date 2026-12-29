@@ -175,8 +175,8 @@ public class LiveTabView extends LinearLayout {
             setOrientation(VERTICAL);
             setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 6));
             previewSection.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1.12f));
-            sectionGap.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 10)));
-            hgap.setLayoutParams(new LayoutParams(1, Ui.dp(c, 10)));
+            sectionGap.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 8)));
+            hgap.setLayoutParams(new LayoutParams(1, Ui.dp(c, 8)));
             listPanel.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
             listPanel.setPadding(Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 8));
         } else if (compact) {
@@ -184,7 +184,7 @@ public class LiveTabView extends LinearLayout {
             setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 6));
             previewSection.setLayoutParams(new LayoutParams(0, LayoutParams.MATCH_PARENT, 2f));
             sectionGap.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 12)));
-            hgap.setLayoutParams(new LayoutParams(Ui.dp(c, 12), 1));
+            hgap.setLayoutParams(new LayoutParams(Ui.dp(c, 8), 1));
             listPanel.setLayoutParams(new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
             listPanel.setPadding(Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 8));
         } else {
@@ -192,7 +192,8 @@ public class LiveTabView extends LinearLayout {
             setPadding(Ui.dp(c, 28), Ui.dp(c, 18), Ui.dp(c, 28), Ui.dp(c, 8));
             previewSection.setLayoutParams(new LayoutParams(0, LayoutParams.MATCH_PARENT, 2.2f));
             sectionGap.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(c, 16)));
-            hgap.setLayoutParams(new LayoutParams(Ui.dp(c, 24), 1));
+            // 预览画面与频道列表之间的缝隙收窄（原来 24dp 过宽）
+            hgap.setLayoutParams(new LayoutParams(Ui.dp(c, 10), 1));
             listPanel.setLayoutParams(new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
             listPanel.setPadding(Ui.dp(c, 12), Ui.dp(c, 18), Ui.dp(c, 12), Ui.dp(c, 10));
         }
@@ -205,15 +206,10 @@ public class LiveTabView extends LinearLayout {
         previewCard.setFocusable(true);
         previewCard.setClickable(true);
         previewCard.setFocusableInTouchMode(false);
-        previewCard.setBackground(Ui.cardBg(c));
-        previewCard.setForeground(Ui.focusBorder(c));
-        previewCard.setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), Ui.dpf(c, 24));
-            }
-        });
-        previewCard.setClipToOutline(true);
+        // 预览缩略视频不套圆角框：无圆角背景、无裁剪、无外框，聚焦时只画直角高亮描边。
+        previewCard.setBackground(null);
+        previewCard.setForeground(Ui.focusBorderSharp(c));
+        previewCard.setClipToOutline(false);
         previewCard.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
