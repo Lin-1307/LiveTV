@@ -31,6 +31,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.LinearLayout.LayoutParams;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -102,6 +103,10 @@ public class SearchDialog extends Dialog {
     private LinearLayout suggestRow;
     private final List<String> currentSuggestions = new ArrayList<>();
     private final List<TextView> chipViews = new ArrayList<>();
+    /** 搜索历史列表（输入框为空时展示，点按任一条直接搜索）。 */
+    private ScrollView historyScroll;
+    private LinearLayout historyBox;
+    private final List<String> historyItems = new ArrayList<>();
 
     private final ResultAdapter adapter = new ResultAdapter();
     /** 影视结果列表（每部片名只保留一条，带采集源标签）。 */
@@ -131,7 +136,8 @@ public class SearchDialog extends Dialog {
                 updateEmpty();
                 return;
             }
-            startVodSearch(query);
+            // 边输入边联想触发的自动检索不记入搜索历史，避免把「流」「流浪」等半截关键词也记下来
+            startVodSearch(query, false);
         }
     };
 
@@ -291,7 +297,14 @@ public class SearchDialog extends Dialog {
                 if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE
                         || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
                     main.removeCallbacks(vodDebounce);
-                    if (!query.isEmpty() && !vodStarted) startVodSearch(query);
+                    if (!query.isEmpty()) {
+                        if (!vodStarted) {
+                            startVodSearch(query, true);
+                        } else if (activeKeyword == null || !query.equals(activeKeyword)) {
+                            // 回车前防抖检索已经发起：按回车同样视为确认搜索，记入历史
+                            SearchHistory.add(getContext(), query);
+                        }
+                    }
                     focusFirstResult();
                     return true;
                 }
@@ -304,6 +317,7 @@ public class SearchDialog extends Dialog {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (historyShown() && focusHistoryFirst()) return true;
                     focusQuickChip(0);
                     return true;
                 }
@@ -437,6 +451,20 @@ public class SearchDialog extends Dialog {
         emptyView.setLineSpacing(Ui.dp(c, 6), 1f);
         emptyView.setVisibility(View.GONE);
         resArea.addView(emptyView, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        // ---- 搜索历史（输入框为空时展示；点按历史记录直接搜索）
+        historyScroll = new ScrollView(c);
+        historyScroll.setVerticalScrollBarEnabled(false);
+        historyScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        historyScroll.setFocusable(false);
+        historyScroll.setClipToPadding(false);
+        historyScroll.setPadding(0, 0, 0, Ui.dp(c, 4));
+        historyBox = new LinearLayout(c);
+        historyBox.setOrientation(LinearLayout.VERTICAL);
+        historyScroll.addView(historyBox, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        historyScroll.setVisibility(View.GONE);
+        resArea.addView(historyScroll, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         setContentView(root);
 
@@ -688,8 +716,10 @@ public class SearchDialog extends Dialog {
         adapter.notifyDataSetChanged();
         resultsView.scrollToPosition(0);
         refreshSuggestions(query);
+        refreshHistory();
         if (!query.isEmpty() && immediateVod) {
-            startVodSearch(query);
+            // 立即检索只由明确操作触发（快捷筛选 / 点选联想词 / 点击历史记录），此时记入搜索历史
+            startVodSearch(query, true);
             return;
         }
         updateCount();
@@ -721,9 +751,17 @@ public class SearchDialog extends Dialog {
         vodDone = 0;
     }
 
-    private void startVodSearch(String rawKw) {
+    /**
+     * 发起影视检索。
+     *
+     * @param remember true = 记入搜索历史（按回车 / 点搜索结果 / 点联想词 / 点历史记录 / 快捷筛选）。
+     *                 输入过程中的防抖自动检索传 false，避免半截关键词进入历史。
+     */
+    private void startVodSearch(String rawKw, boolean remember) {
         final String kw = rawKw == null ? "" : rawKw.trim();
         if (kw.isEmpty()) return;
+        // 记录搜索历史（快捷筛选词本身常驻快捷栏，不重复记入历史）
+        if (remember && (activeKeyword == null || !kw.equals(activeKeyword))) SearchHistory.add(getContext(), kw);
         final int token = ++vodToken;
         vodKeyword = kw;
         vodStarted = true;
@@ -898,7 +936,8 @@ public class SearchDialog extends Dialog {
         updateSearchSpinner();
         if (countView == null) return;
         if (query.isEmpty()) {
-            countView.setText("输入片名或首字母搜索影视，如 流浪地球、lldq");
+            if (historyShown()) countView.setText("搜索历史 · 最近 " + historyItems.size() + " 条，点按可直接搜索");
+            else countView.setText("输入片名或首字母搜索影视，如 流浪地球、lldq");
             return;
         }
         StringBuilder sb = new StringBuilder();
@@ -935,7 +974,11 @@ public class SearchDialog extends Dialog {
         }
         emptyView.setVisibility(View.VISIBLE);
         if (query.isEmpty()) {
-            emptyView.setText("输入片名或首字母搜索影视\n例如：流浪地球、庆余年、狂飙、lldq（首字母）");
+            if (historyShown()) {
+                emptyView.setVisibility(View.GONE);
+                return;
+            }
+            emptyView.setText("输入片名或首字母搜索影视\n例如：流浪地球、庆余年、狂飙、lldq（首字母）\n搜过的关键词会保留在「搜索历史」里，点按即可再次搜索");
             return;
         }
         if (vodUnavailable) {
@@ -955,6 +998,174 @@ public class SearchDialog extends Dialog {
             return;
         }
         emptyView.setText("正在搜索影视…");
+    }
+
+    // ------------------------------------------------------------------ search history
+
+    private boolean historyShown() {
+        return historyScroll != null && historyScroll.getVisibility() == View.VISIBLE && !historyItems.isEmpty();
+    }
+
+    /** 按当前输入状态刷新搜索历史区域：仅当输入框为空且有历史记录时显示，点按任一历史记录直接搜索。 */
+    private void refreshHistory() {
+        if (historyScroll == null || historyBox == null) return;
+        List<String> items = SearchHistory.list(getContext());
+        historyItems.clear();
+        historyItems.addAll(items);
+        if (query.isEmpty()) updateCount();
+        if (query.isEmpty() && items.isEmpty()) {
+            if (historyScroll.getVisibility() == View.VISIBLE) historyScroll.setVisibility(View.GONE);
+            return;
+        }
+        if (!query.isEmpty()) {
+            if (historyScroll.getVisibility() == View.VISIBLE) historyScroll.setVisibility(View.GONE);
+            return;
+        }
+        Context c = getContext();
+        boolean compact = Ui.isCompact(c);
+        View oldFocus = historyBox.findFocus();
+        String focusedKeyword = oldFocus != null && oldFocus.getTag() instanceof String ? (String) oldFocus.getTag() : null;
+        historyBox.removeAllViews();
+
+        // 标题行：搜索历史 + 清空
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(Ui.dp(c, 6), Ui.dp(c, 2), Ui.dp(c, 2), Ui.dp(c, 6));
+        TextView label = Ui.tv(c, "搜索历史", compact ? 13f : 13.5f, AppTheme.c(0xFF8BB0E5), 600);
+        label.setIncludeFontPadding(false);
+        header.addView(label, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        final TextView clear = new TextView(c);
+        clear.setText("清空");
+        Ui.textSize(clear, 12.5f);
+        clear.setTypeface(Ui.font(c, 500));
+        clear.setIncludeFontPadding(false);
+        clear.setSingleLine(true);
+        clear.setGravity(Gravity.CENTER);
+        clear.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFB4C2D4), 0xFFFFFFFF));
+        clear.setBackground(Ui.chipBg(c));
+        clear.setPadding(Ui.dp(c, 13), Ui.dp(c, 6), Ui.dp(c, 13), Ui.dp(c, 6));
+        clear.setFocusable(true);
+        clear.setClickable(true);
+        clear.setFocusableInTouchMode(false);
+        clear.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SearchHistory.clear(getContext());
+                refreshHistory();
+                updateCount();
+                updateEmpty();
+                if (editText != null) editText.requestFocus();
+            }
+        });
+        clear.setOnKeyListener(new View.OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (!focusHistoryFirst()) editText.requestFocus();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                    editText.requestFocus();
+                    return true;
+                }
+                return false;
+            }
+        });
+        LinearLayout.LayoutParams clrp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        clrp.leftMargin = Ui.dp(c, 8);
+        header.addView(clear, clrp);
+        historyBox.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+        for (int i = 0; i < items.size(); i++) {
+            final String kw = items.get(i);
+            LinearLayout row = new LinearLayout(c);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setFocusable(true);
+            row.setClickable(true);
+            row.setFocusableInTouchMode(false);
+            row.setBackground(Ui.channelItemBg(c));
+            row.setPadding(Ui.dp(c, 12), Ui.dp(c, 9), Ui.dp(c, 14), Ui.dp(c, 9));
+            row.setMinimumHeight(Ui.dp(c, 46));
+            row.setTag(kw);
+            IconView ic = new IconView(c, IconView.SEARCH);
+            ic.setColor(AppTheme.c(0xFF8BB0E5));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(c, 16), Ui.dp(c, 16));
+            ilp.leftMargin = Ui.dp(c, 4);
+            ilp.rightMargin = Ui.dp(c, 12);
+            row.addView(ic, ilp);
+            TextView name = Ui.tv(c, kw, compact ? 14.5f : 15f, AppTheme.c(0xFFE6EEF8), 500);
+            name.setIncludeFontPadding(false);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFE6EEF8), 0xFFFFFFFF));
+            name.setDuplicateParentStateEnabled(true);
+            row.addView(name, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView go = Ui.tv(c, "搜索", compact ? 12f : 12.5f, AppTheme.c(0xFF8BB0E5), 500);
+            go.setIncludeFontPadding(false);
+            go.setSingleLine(true);
+            go.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFF8BB0E5), 0xFFFFFFFF));
+            go.setDuplicateParentStateEnabled(true);
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            glp.leftMargin = Ui.dp(c, 10);
+            row.addView(go, glp);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    applyHistory(kw);
+                }
+            });
+            row.setOnKeyListener(new View.OnKeyListener() {
+                @Override
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        editText.requestFocus();
+                        return true;
+                    }
+                    return false;
+                }
+            });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = Ui.dp(c, 8);
+            historyBox.addView(row, rlp);
+        }
+        historyScroll.setVisibility(View.VISIBLE);
+        historyScroll.scrollTo(0, 0);
+        if (focusedKeyword != null && historyBox.findFocus() == null) {
+            for (int i = 1; i < historyBox.getChildCount(); i++) {
+                View ch = historyBox.getChildAt(i);
+                if (focusedKeyword.equals(ch.getTag())) {
+                    ch.requestFocus();
+                    break;
+                }
+            }
+        }
+    }
+
+    private boolean focusHistoryFirst() {
+        if (historyBox == null || historyBox.getChildCount() < 2) return false;
+        // child 0 是标题行（含「清空」），历史条目从 child 1 开始
+        View first = historyBox.getChildAt(1);
+        if (first == null || first.getVisibility() != View.VISIBLE) return false;
+        first.requestFocus();
+        return true;
+    }
+
+    /** 点按 / OK 选择一条搜索历史：直接以它为关键词搜索。 */
+    private void applyHistory(String kw) {
+        if (kw == null || kw.trim().isEmpty() || editText == null) return;
+        String t = kw.trim();
+        suppressWatcher = true;
+        editText.setText(t);
+        editText.setSelection(editText.getText().length());
+        suppressWatcher = false;
+        activeKeyword = null;
+        refreshChipSelection();
+        runQuery(true);
+        editText.requestFocus();
     }
 
     // ------------------------------------------------------------------ suggestions
@@ -1220,6 +1431,11 @@ public class SearchDialog extends Dialog {
                 public void onClick(View v) {
                     int pos = h.getBindingAdapterPosition();
                     if (pos < 0) pos = position;
+                    // 点开某条结果说明这次搜索有效（手机端边输入边出结果、无需按回车），把当前关键词记入搜索历史
+                    String q = query;
+                    if (q != null && !q.isEmpty() && (activeKeyword == null || !q.equals(activeKeyword))) {
+                        SearchHistory.add(getContext(), q);
+                    }
                     // 手机与电视一致：不销毁结果，只隐藏弹窗；从详情返回列表时恢复原搜索结果
                     hideForPick(pos);
                     if (vodCallback != null) vodCallback.onPicked(hit.source, it);

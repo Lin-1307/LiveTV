@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -42,14 +43,17 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.source.ConcatenatingMediaSource2;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -163,6 +167,22 @@ public class VodPlayerActivity extends Activity {
     /** 暂停时继续缓冲的诊断日志游标。 */
     private long pausedBufLast = -1L;
     private long pausedLogAt = 0L;
+    /** 播放中连续这么久（毫秒）收不到新的视频帧 → 判定解码器假死 / 画面卡住（常见于下载视频长按快进后松开）。 */
+    private static final long VIDEO_STALL_MS = 4500L;
+    /** 最近一次视频帧渲染时刻（uptimeMillis）：每渲染一帧都会刷新（含拖动 / 快进后的新画面）。 */
+    private volatile long lastVideoFrameUptime = 0L;
+    /** 上次因画面卡住自动恢复的时刻 / 已连续恢复次数（0 次：硬件解码卡住 → 切软解重播；1 次：软解仍卡 → 原位重载一次；之后提示错误）。 */
+    private long lastStallRecoverAt = 0L;
+    private int stallRecoveries = 0;
+
+    /** 视频帧心跳：播放进度在走（音频时钟）但画面停止刷新时，用它发现并自动恢复。 */
+    private final VideoFrameMetadataListener videoFrameListener = new VideoFrameMetadataListener() {
+        @Override
+        public void onVideoFrameAboutToBeRendered(long presentationTimeUs, long releaseTimeNs,
+                                                  androidx.media3.common.Format format, @Nullable MediaFormat mediaFormat) {
+            lastVideoFrameUptime = SystemClock.uptimeMillis();
+        }
+    };
     /** 电视遥控器底栏「倍速 / 清晰度」获得焦点时打开选择框（OK 交给按钮自身处理）。 */
 
     // ---- notch / punch-hole / gesture-bar safe area (video stays full-bleed behind system UI)
@@ -1001,8 +1021,11 @@ public class VodPlayerActivity extends Activity {
     }
 
     private void updateStaticInfo() {
-        topTitle.setText(title.isEmpty() ? "影视点播" : title);
-        if (epIndex >= 0 && epIndex < epUrls.size()) {
+        // 左上角：视频名称后面紧跟当前播放的集数（如「庆余年 · 第 3 集」）
+        String name = title.isEmpty() ? "影视点播" : title;
+        boolean hasEp = epIndex >= 0 && epIndex < epUrls.size();
+        topTitle.setText(hasEp ? name + " · 第 " + (epIndex + 1) + " 集" : name);
+        if (hasEp) {
             bottomEp.setText("第 " + (epIndex + 1) + "/" + epUrls.size() + " 集  ·  " + epName(epIndex));
         } else {
             bottomEp.setText("");
@@ -1143,6 +1166,7 @@ public class VodPlayerActivity extends Activity {
             updateClock();
             updateProgressUi();
             refreshQuality();
+            guardVideoStall();
             if (state == ST_LOADING && loadingBox.getVisibility() == View.VISIBLE) renderLoadingText();
             if (state == ST_PAUSED && player != null) {
                 // 暂停时加载器不停：继续把缓冲拉到 maxBuffer（退出播放 onPause 释放播放器后立即停止）
@@ -1222,6 +1246,8 @@ public class VodPlayerActivity extends Activity {
         softwareForced = prefs.isSoftwareDecoder() || forceSoftware;
         speedMeter = new SpeedMeter(this);
         player = PlayerFactory.create(this, prefs, forceSoftware, speedMeter);
+        player.setVideoFrameMetadataListener(videoFrameListener);
+        lastVideoFrameUptime = SystemClock.uptimeMillis();
         playerView.setResizeMode(prefs.resizeMode());
         player.addListener(playerListener);
         player.addAnalyticsListener(analyticsListener);
@@ -1264,7 +1290,26 @@ public class VodPlayerActivity extends Activity {
             if (scheme == null || "file".equalsIgnoreCase(scheme)) {
                 // 统一走 Uri.fromFile：路径里含空格 / 中文时也能被 FileDataSource 正确打开
                 String path = scheme == null ? url : uri.getPath();
-                if (path != null && !path.isEmpty()) uri = Uri.fromFile(new File(path));
+                if (path != null && !path.isEmpty()) {
+                    File localFile = new File(path);
+                    List<VodDownloadManager.Part> parts = VodDownloadManager.partsOf(path);
+                    if (parts.size() > 1) {
+                        // 下载时按 #EXT-X-DISCONTINUITY 拆分的多个时间段：合并为一条连续时间轴（时长 = 各段之和），
+                        // 跨度拖动 / 播放到时间段边界都能正确衔接，不会因时间戳跳变出错
+                        DefaultDataSource.Factory ds = new DefaultDataSource.Factory(this);
+                        ConcatenatingMediaSource2.Builder b = new ConcatenatingMediaSource2.Builder()
+                                .setMediaSourceFactory(new ProgressiveMediaSource.Factory(ds))
+                                .setMediaItem(MediaItem.fromUri(Uri.fromFile(localFile)));
+                        long total = 0;
+                        for (VodDownloadManager.Part p : parts) {
+                            b.add(MediaItem.fromUri(Uri.fromFile(p.file)), p.durationMs);
+                            total += p.durationMs;
+                        }
+                        Log.w(TAG, "vod local parts=" + parts.size() + " totalMs=" + total + " file=" + localFile.getName());
+                        return b.build();
+                    }
+                    uri = Uri.fromFile(localFile);
+                }
             }
             return new ProgressiveMediaSource.Factory(new DefaultDataSource.Factory(this))
                     .createMediaSource(MediaItem.fromUri(uri));
@@ -1296,6 +1341,8 @@ public class VodPlayerActivity extends Activity {
         resetQuality();
         if (progressBar != null) progressBar.setSecondaryProgress(0);
         firstFrameSeen = false;
+        stallRecoveries = 0;
+        lastStallRecoverAt = 0L;
         resolvedUrl = null;
         errorBox.setVisibility(View.GONE);
         updateStaticInfo();
@@ -1431,6 +1478,8 @@ public class VodPlayerActivity extends Activity {
             if (player == null) return;
             if (isPlaying) {
                 pausedByUser = false;
+                // 每次真正开始 / 恢复播放都刷新画面心跳基线，避免暂停、缓冲、后台期间被误判成「画面卡住」
+                lastVideoFrameUptime = SystemClock.uptimeMillis();
                 if (firstFrameSeen && state != ST_ERROR && state != ST_ENDED) {
                     state = ST_PLAYING;
                     hideLoading();
@@ -1663,6 +1712,9 @@ public class VodPlayerActivity extends Activity {
             return;
         }
         pausedByUser = false;
+        // 画面心跳从松开这一刻重新计时：长时间快进后的跳转解码若卡死，由 guardVideoStall 自动恢复
+        lastVideoFrameUptime = SystemClock.uptimeMillis();
+        stallRecoveries = 0;
         try {
             player.seekTo(target);
             player.setPlayWhenReady(true);
@@ -1679,6 +1731,74 @@ public class VodPlayerActivity extends Activity {
         updatePauseButton();
         showInfo(true); // 松开即播放，控制条 4.5 秒后自动隐藏
         toast((dir < 0 ? "已快退到 " : "已快进到 ") + fmt(target));
+    }
+
+    /**
+     * 画面卡住守护（随 500ms 时钟运行）：播放器处于「播放中」(isPlaying=true，进度 / 声音在走)，
+     * 却连续 VIDEO_STALL_MS 没有渲染出任何新的视频帧 → 解码器假死（下载视频长时间快进后松开最容易触发）。
+     * 处理：① 硬件解码 → 切软件解码并从当前进度重建播放器重播；② 已是软解 → 原位重新加载一次；
+     * ③ 仍卡住 → 显示「画面卡住」提示，由用户按 OK 重试 / 返回退出，不再无限循环。
+     */
+    private void guardVideoStall() {
+        if (player == null || state != ST_PLAYING || pausedByUser || scrubbing || suspended) return;
+        boolean playing;
+        try {
+            playing = player.isPlaying() && player.getPlaybackState() == Player.STATE_READY;
+        } catch (Throwable t) {
+            return;
+        }
+        if (!playing) return; // 暂停 / 缓冲（ST_LOADING）/ 播完：由各自的逻辑和看门狗负责
+        long now = SystemClock.uptimeMillis();
+        long last = lastVideoFrameUptime;
+        if (last <= 0L) {
+            lastVideoFrameUptime = now;
+            return;
+        }
+        long idle = now - last;
+        if (idle < VIDEO_STALL_MS) {
+            // 稳定播放超过 12 秒后清零恢复计数，之后偶发卡顿仍可重新走「软解重播 → 原位重载」
+            if (stallRecoveries > 0 && now - lastStallRecoverAt > 12000L) stallRecoveries = 0;
+            return;
+        }
+        recoverFromVideoStall(idle, now);
+    }
+
+    private void recoverFromVideoStall(long idleMs, long now) {
+        if (lastStallRecoverAt != 0L && now - lastStallRecoverAt < 9000L) return; // 同一轮恢复不重复触发
+        long pos = 0L, dur = 0L;
+        try {
+            pos = Math.max(0L, player.getCurrentPosition());
+            dur = player.getDuration();
+        } catch (Throwable ignored) {}
+        Log.w(TAG, "vod video stall: no frame for " + idleMs + "ms while playing, pos=" + pos + " dur=" + dur
+                + " software=" + softwareForced + " recoveries=" + stallRecoveries);
+        if (stallRecoveries >= 2) {
+            showError("画面卡住", "视频画面已停止刷新（声音和进度仍在继续）。\n可重试，或按 返回 退出后重新打开。",
+                    "按 OK 重试 · ← → 切换选集 · 返回 退出");
+            return;
+        }
+        stallRecoveries++;
+        lastStallRecoverAt = now;
+        // 回到卡住前的位置重新起播：稍微往回退 0.5 秒，避免正好落在关键帧 / 分段时间边界上再次卡住
+        long back = pos > 500L ? 500L : pos;
+        long target = Math.max(0L, pos - back);
+        if (dur > 0) target = Math.min(dur, target);
+        resumePos = target;
+        boolean switchSoftware = !softwareForced;
+        if (switchSoftware) {
+            // 硬件解码器假死：切到软件解码重建播放器（与起播看门狗的兜底一致）
+            showLoading("画面卡顿 · 正在切换解码继续播放…");
+            softwareForced = true;
+            createPlayer(true);
+            playResolved(resolvedUrl);
+        } else {
+            // 已经是软解：原位重新加载当前视频源一次
+            showLoading("画面卡顿 · 正在重新加载…");
+            playResolved(resolvedUrl);
+        }
+        firstFrameSeen = false;
+        lastVideoFrameUptime = SystemClock.uptimeMillis();
+        toast(switchSoftware ? "画面卡住 · 已切换软解继续播放" : "画面卡住 · 已重新加载继续播放");
     }
 
     private void abortScrub() {

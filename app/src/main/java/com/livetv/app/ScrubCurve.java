@@ -20,9 +20,9 @@ final class ScrubCurve {
 
     /** 刚开始长按时的倍速。 */
     static final double BASE_SPEED = 4.0;
-    /** 每按住 1 秒，速度线性增加的倍速。 */
-    static final double ACCEL_PER_SEC = 8.0;
-    /** 速度上限（约按住 74.5 秒达到）。 */
+    /** 每按住 1 秒，速度线性增加的倍速（长按递增更快：按住 1 秒约 28x，3 秒约 76x）。 */
+    static final double ACCEL_PER_SEC = 24.0;
+    /** 速度上限（约按住 24.8 秒达到）。 */
     static final double MAX_SPEED = 600.0;
 
     private static double capSeconds() {

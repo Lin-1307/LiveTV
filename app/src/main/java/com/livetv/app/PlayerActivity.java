@@ -236,6 +236,8 @@ public class PlayerActivity extends Activity {
         }
         repo = ChannelRepository.get(this);
         prefs = new PlaybackPrefs(this);
+        // 记住用户上次选择的倍速（与影视播放共用），再次进入直播不再恢复为 1x
+        liveSpeed = prefs.getSpeed();
         String id = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_CHANNEL_ID);
         if (id == null) id = prefs.getLastChannelId();
         index = repo.indexOfId(id);
@@ -1180,7 +1182,7 @@ public class PlayerActivity extends Activity {
         if (speedBtn != null) speedBtn.setText("倍速 " + speedLabel(liveSpeed));
     }
 
-    /** 直播底栏「倍速」：单次直播内生效（默认 1.0x）。 */
+    /** 直播底栏「倍速」：选择后持久保存（play_speed），下次进入直播 / 影视播放沿用（默认 1.0x）。 */
     private void showSpeedDialog() {
         int checked = 2;
         for (int i = 0; i < PlaybackPrefs.SPEED_VALUES.length; i++) {
@@ -1200,6 +1202,7 @@ public class PlayerActivity extends Activity {
 
     private void applyLiveSpeed(float v) {
         liveSpeed = v;
+        if (prefs != null) prefs.setSpeed(v);
         if (controller != null) controller.setPlaybackSpeed(v);
         updateSpeedLabel();
         Log.w(TAG, "live playback speed=" + v);

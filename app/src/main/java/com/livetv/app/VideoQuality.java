@@ -154,6 +154,8 @@ public final class VideoQuality {
 
     /**
      * 把视频固定到指定高度：对每个包含该高度受支持轨道的视频组添加 override。
+     * 同一高度有多个码率时选码率最高的那一条（避免固定到同分辨率的低码率档导致画面发糊），
+     * 宽度 / 码率未知时优先选宽的那一条。
      *
      * @return true 表示至少匹配到一个视频组并已应用。
      */
@@ -170,10 +172,16 @@ public final class VideoQuality {
                 int pick = -1;
                 for (int i = 0; i < tg.length; i++) {
                     if (!g.isTrackSupported(i)) continue;
-                    if (tg.getFormat(i).height == height) {
+                    Format f = tg.getFormat(i);
+                    if (f.height != height) continue;
+                    if (pick < 0) {
                         pick = i;
-                        break;
+                        continue;
                     }
+                    Format cur = tg.getFormat(pick);
+                    // 先比码率（未知按 -1，最高码率优先），码率相同再比宽度
+                    int fb = f.bitrate, cb = cur.bitrate;
+                    if (fb > cb || (fb == cb && f.width > cur.width)) pick = i;
                 }
                 if (pick >= 0) {
                     b.addOverride(new TrackSelectionOverride(tg, pick));

@@ -10,8 +10,10 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -33,10 +35,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,18 +54,27 @@ import javax.crypto.spec.SecretKeySpec;
  * 影视离线下载引擎（纯 HttpURLConnection，无额外依赖）。
  *
  * 支持两类地址：
- *  - 直连 mp4 / mkv / webm / mov / flv / ts：流式写入应用专属目录；
+ *  - 直连 mp4 / mkv / webm / mov / flv / ts：服务器支持 Range 且文件 ≥ 2MB 时自动拆成多段、最多 8 个连接
+ *    并行下载并写入同一文件（单段断连后从本段起点整段重下，避免错位数据残留），否则退化为单连接流式写入当前下载目录；
  *  - HLS m3u8（含主播放列表自动选最高码率、相对路径、AES-128 分片解密、EXT-X-MAP 初始化分片、
- *    EXT-X-BYTERANGE）：最多 4 个分片并行下载，按顺序拼接为单个 video.ts / video.mp4，可被本地播放器直接播放。
+ *    EXT-X-BYTERANGE）：最多 12 个分片同时并行下载（分片先流式落盘为临时文件，再按顺序拼接成
+ *    video.ts / video.mp4，可被本地播放器直接播放），兼顾速度与内存占用；若播放列表含
+ *    #EXT-X-DISCONTINUITY（如插播广告导致时间戳跳变），按连续时间段拆分为 video.part01.ts、
+ *    video.part02.ts… 并写入 video.parts 索引，播放时合并为一条连续时间轴，时长与拖动位置才准确。
  *
- * 下载文件存放在应用专属外部目录 Android/data/<pkg>/files/Movies/downloads/<taskId>/video.<ext>，
- * 无需存储权限；卸载应用时随之清理。任务列表用 SharedPreferences + JSON 持久化。
+ * 下载根目录可在设置中切换（见 DownloadStorage）：默认是手机 / 内部存储公共 Download 目录下的「云视TV」文件夹
+ * （内部存储/Download/云视TV/<剧名 - 集名 [id8]>/video.<ext>），也可改为 U盘 / SD 卡（<U盘根目录>/云视TV）
+ * 或通过系统文件夹选择器指定自定义目录。
+ * 每个任务在创建 / 开始下载时记录自己的绝对目录 dirPath，之后切换下载目录不影响已有任务与已下载文件。
+ * 任务列表用 SharedPreferences + JSON 持久化。
  */
 public final class VodDownloadManager {
 
     private static final String TAG = "LiveTV";
     private static final String PREFS = "livetv_downloads";
     private static final String K_TASKS = "tasks";
+    /** HLS 分段索引：播放列表含 #EXT-X-DISCONTINUITY（如插播广告）时，下载按连续时间段拆成多个文件并在此登记。 */
+    static final String PARTS_FILE = "video.parts";
 
     public static final int ST_QUEUED = 0;
     public static final int ST_RUNNING = 1;
@@ -72,10 +87,14 @@ public final class VodDownloadManager {
     public static final int ADD_ALREADY_ACTIVE = 2;
     public static final int ADD_INVALID = 3;
 
-    /** 同时下载的任务数（每个 HLS 任务内部再并行 4 个分片）。 */
+    /** 同时下载的任务数（每个 HLS 任务内部再并行 12 个分片，直连任务最多 8 个连接分段并行）。 */
     private static final int MAX_ACTIVE = 2;
-    private static final int HLS_WORKERS = 4;
-    private static final int HLS_WINDOW = 8;
+    private static final int HLS_WORKERS = 12;
+    private static final int HLS_WINDOW = 24;
+    /** 直连文件分段并行：连接数上限、启用阈值（文件总大小）与最小分段大小。 */
+    private static final int DIRECT_WORKERS = 8;
+    private static final long DIRECT_MIN_PARALLEL = 2L * 1024 * 1024;
+    private static final long DIRECT_MIN_CHUNK = 512L * 1024;
     private static final int MAX_PLAYLIST_BYTES = 4 * 1024 * 1024;
     private static final int MAX_SEGMENT_BYTES = 64 * 1024 * 1024;
     private static final int MAX_MAP_BYTES = 32 * 1024 * 1024;
@@ -127,6 +146,8 @@ public final class VodDownloadManager {
         public volatile int unitsTotal = 0;
         public volatile String error = "";
         public volatile String filePath = "";
+        /** 该任务实际使用的下载目录（绝对路径）；切换下载目录不影响已有任务的目录与清理。 */
+        public volatile String dirPath = "";
         public long createdAt = 0;
 
         /** 0..100 的进度（HLS 按分片数，直连按字节数）。 */
@@ -167,6 +188,7 @@ public final class VodDownloadManager {
                 o.put("unitsTotal", unitsTotal);
                 o.put("error", nz(error));
                 o.put("filePath", state == ST_DONE ? nz(filePath) : "");
+                o.put("dirPath", nz(dirPath));
                 o.put("createdAt", createdAt);
             } catch (Throwable ignored) {}
             return o;
@@ -192,6 +214,7 @@ public final class VodDownloadManager {
             t.unitsTotal = o.optInt("unitsTotal", 0);
             t.error = o.optString("error", "");
             t.filePath = o.optString("filePath", "");
+            t.dirPath = o.optString("dirPath", "");
             t.createdAt = o.optLong("createdAt", 0L);
             return t;
         }
@@ -269,15 +292,10 @@ public final class VodDownloadManager {
         return out;
     }
 
-    /** 下载根目录（应用专属外部存储，失败时退回内部存储）。 */
+    /** 当前设置的下载根目录（默认手机 Download/云视TV，可在设置中修改；目录创建失败时由下载任务报错提示）。 */
     public File baseDir() {
-        File base = null;
-        try {
-            base = app.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
-        } catch (Throwable ignored) {}
-        if (base == null) base = new File(app.getFilesDir(), "movies");
-        File dir = new File(base, "downloads");
-        if (!dir.exists()) {
+        File dir = DownloadStorage.currentDir(app);
+        if (dir != null && !dir.exists()) {
             try {
                 dir.mkdirs();
             } catch (Throwable ignored) {}
@@ -328,6 +346,8 @@ public final class VodDownloadManager {
             t.epIndex = r.epIndex;
             t.epTotal = Math.max(1, r.epTotal);
             t.createdAt = System.currentTimeMillis();
+            // 入队时就把目录固定下来：之后在设置里切换下载目录不会影响已入队的任务
+            t.dirPath = new File(baseDir(), dirName(t)).getAbsolutePath();
             tasks.add(0, t);
             persistLocked();
             scheduleLocked();
@@ -368,9 +388,11 @@ public final class VodDownloadManager {
     public void remove(String id) {
         if (id == null) return;
         boolean hasRunner = false;
+        File dirToClean = null;
         synchronized (lock) {
             Task t = findLocked(id);
             if (t == null) return;
+            dirToClean = storedDir(t);
             tasks.remove(t);
             Runner r = active.get(id);
             if (r != null) {
@@ -380,7 +402,8 @@ public final class VodDownloadManager {
             persistLocked();
             notifyChanged();
         }
-        if (!hasRunner) cleanupDir(id);
+        // 运行中的任务由 Runner 取消收尾时自行删除目录；其余状态在这里清理
+        if (!hasRunner) cleanupTree(dirToClean);
     }
 
     /** 同片同线路下所有已完成的剧集（按集数排序），用于把已下载剧集作为一个播放列表离线连播。 */
@@ -403,6 +426,86 @@ public final class VodDownloadManager {
             }
         });
         return out;
+    }
+
+    /** 下载视频的一个连续时间段文件（含 #EXT-X-DISCONTINUITY 的 HLS 会拆成多个文件）。 */
+    public static final class Part {
+        public final File file;
+        public final long durationMs;
+
+        Part(File file, long durationMs) {
+            this.file = file;
+            this.durationMs = durationMs;
+        }
+    }
+
+    /**
+     * 读取已下载视频的分段列表（仅当该视频是按时间段拆分下载时返回 2 个及以上分段；普通单文件返回空列表）。
+     * 索引文件 video.parts 与分段文件放在同一目录，内容为「文件名 \t 占位时长(ms)」逐行记录。
+     */
+    public static List<Part> partsOf(String filePath) {
+        List<Part> out = new ArrayList<>();
+        if (filePath == null || filePath.isEmpty()) return out;
+        File first = new File(filePath);
+        File dir = first.getParentFile();
+        if (dir == null) return out;
+        File idx = new File(dir, PARTS_FILE);
+        if (!idx.isFile()) return out;
+        try {
+            byte[] raw = readSmallFile(idx, 64 * 1024);
+            if (raw == null) return out;
+            String[] lines = new String(raw, "UTF-8").split("\\r?\\n");
+            for (String line : lines) {
+                if (line == null) continue;
+                String s = line.trim();
+                if (s.isEmpty()) continue;
+                int tab = s.indexOf('\t');
+                if (tab <= 0) continue;
+                String name = s.substring(0, tab).trim();
+                if (name.isEmpty() || name.contains("/") || name.contains("\\") || name.contains("..")) continue;
+                long dur;
+                try {
+                    dur = Long.parseLong(s.substring(tab + 1).trim());
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (dur <= 0) continue;
+                File f = new File(dir, name);
+                if (!f.isFile() || f.length() <= 0) continue;
+                out.add(new Part(f, dur));
+            }
+        } catch (Throwable t) {
+            return new ArrayList<>();
+        }
+        if (out.size() < 2) return new ArrayList<>();
+        // 索引必须对应当前视频文件的目录，避免旧索引干扰
+        try {
+            if (!out.get(0).file.getCanonicalPath().equals(first.getCanonicalPath())) return new ArrayList<>();
+        } catch (Throwable t) {
+            return new ArrayList<>();
+        }
+        return out;
+    }
+
+    private static byte[] readSmallFile(File f, int max) {
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream(f);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (n > 0) bos.write(buf, 0, n);
+                if (bos.size() > max) break;
+            }
+            return bos.toByteArray();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try {
+                if (in != null) in.close();
+            } catch (Throwable ignored) {}
+        }
     }
 
     public boolean hasActiveTasks() {
@@ -436,6 +539,13 @@ public final class VodDownloadManager {
                             changed = true;
                         } else if (t.state == ST_DONE) {
                             if (!t.fileExists()) {
+                                // 公共目录未授权时无法访问已有文件：保留已完成状态，等授权后再播放，避免误判丢失
+                                File parent = t.filePath == null || t.filePath.isEmpty() ? null : new File(t.filePath).getParentFile();
+                                if (parent != null && !DownloadStorage.hasWriteAccess(app, parent)) {
+                                    if (t.dirPath == null || t.dirPath.isEmpty()) t.dirPath = parent.getAbsolutePath();
+                                    tasks.add(t);
+                                    continue;
+                                }
                                 t.state = ST_FAILED;
                                 t.error = "本地文件已丢失，可重试";
                                 t.filePath = "";
@@ -455,6 +565,14 @@ public final class VodDownloadManager {
                         } else if (t.state != ST_FAILED) {
                             t.state = ST_FAILED;
                             t.error = "下载中断，可重试";
+                            changed = true;
+                        }
+                        // 旧版本记录没有 dirPath：补上实际所在目录（v1.0.30 及更早版本都在应用专属目录）
+                        if (t.dirPath == null || t.dirPath.isEmpty()) {
+                            File parent = null;
+                            if (t.filePath != null && !t.filePath.isEmpty()) parent = new File(t.filePath).getParentFile();
+                            if (parent == null) parent = new File(DownloadStorage.appDir(app), t.id);
+                            t.dirPath = parent.getAbsolutePath();
                             changed = true;
                         }
                         tasks.add(t);
@@ -577,41 +695,110 @@ public final class VodDownloadManager {
 
     // ================================================================ directory helpers
 
-    private File taskDir(String id) {
-        return new File(baseDir(), id);
+    /** 任务实际使用的目录：优先用已记录的 dirPath；新任务按当前下载根目录 + 可读目录名生成。 */
+    private File dirFor(Task t) {
+        if (t == null) return null;
+        String dp = t.dirPath;
+        if (dp != null && !dp.isEmpty()) return new File(dp);
+        File dir = new File(baseDir(), dirName(t));
+        t.dirPath = dir.getAbsolutePath();
+        return dir;
     }
 
-    private void cleanupDir(final String id) {
+    /** 只读取已记录 / 旧版布局的目录，不修改任务字段（remove 使用）。 */
+    private File storedDir(Task t) {
+        if (t == null) return null;
+        String dp = t.dirPath;
+        if (dp != null && !dp.isEmpty()) return new File(dp);
+        return new File(DownloadStorage.appDir(app), nz(t.id));
+    }
+
+    /** 用户可见的目录名：剧名 - 集名 [id前8位]；方括号后缀同时用于识别本应用创建的目录。 */
+    static String dirName(Task t) {
+        String title = safeName(nz(t.title));
+        String ep = safeName(nz(t.epName));
+        String base;
+        if (title.isEmpty()) base = ep;
+        else if (ep.isEmpty() || ep.equals(title)) base = title;
+        else base = title + " - " + ep;
+        if (base.isEmpty()) base = "video";
+        if (base.length() > 60) base = base.substring(0, 60).trim();
+        String id = nz(t.id);
+        String suffix = id.length() >= 8 ? id.substring(0, 8) : id;
+        return base + " [" + suffix + "]";
+    }
+
+    private static String safeName(String s) {
+        if (s == null) return "";
+        String out = s.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").replaceAll("\\s+", " ").trim();
+        while (out.endsWith(".")) out = out.substring(0, out.length() - 1).trim();
+        return out;
+    }
+
+    private static boolean isOwnTaskDirName(String name) {
+        if (name == null) return false;
+        if (name.matches("^[0-9a-f]{24}$")) return true; // v1.0.30 及更早的 taskId 目录
+        return name.matches("^.+ \\[[0-9a-f]{8}\\]$");
+    }
+
+    private void cleanupTree(final File dir) {
+        if (dir == null) return;
         try {
             cleanup.execute(new Runnable() {
                 @Override
                 public void run() {
-                    deleteTree(taskDir(id));
+                    deleteTree(dir);
                 }
             });
         } catch (Throwable ignored) {
-            deleteTree(taskDir(id));
+            deleteTree(dir);
         }
     }
 
-    /** 启动时清理不属于任何任务的残留下载目录（上次进程被杀 / 取消后遗留的临时文件）。 */
+    /**
+     * 启动时清理不属于任何任务的残留下载目录（上次进程被杀 / 取消后遗留的临时文件）。
+     * 只处理本应用命名的目录（「标题 [8位id]」或旧版 24 位 id），公共 Download 目录里用户自己的文件 / 文件夹绝不触碰。
+     */
     private void cleanupOrphans() {
         try {
             cleanup.execute(new Runnable() {
                 @Override
                 public void run() {
-                    File[] kids = null;
-                    try {
-                        kids = baseDir().listFiles();
-                    } catch (Throwable ignored) {}
-                    if (kids == null) return;
-                    for (File k : kids) {
-                        if (k == null || !k.isDirectory()) continue;
-                        String name = k.getName();
-                        synchronized (lock) {
-                            if (findLocked(name) != null) continue;
+                    List<File> roots = new ArrayList<>();
+                    File cur = baseDir();
+                    File old = DownloadStorage.appDir(app);
+                    if (cur != null) roots.add(cur);
+                    if (old != null) roots.add(old);
+                    Set<String> keep = new HashSet<>();
+                    synchronized (lock) {
+                        for (Task t : tasks) {
+                            if (t.dirPath != null && !t.dirPath.isEmpty()) {
+                                try {
+                                    keep.add(new File(t.dirPath).getCanonicalPath());
+                                } catch (Throwable ignored) {
+                                    keep.add(t.dirPath);
+                                }
+                            }
                         }
-                        deleteTree(k);
+                    }
+                    for (File root : roots) {
+                        File[] kids = null;
+                        try {
+                            kids = root.listFiles();
+                        } catch (Throwable ignored) {}
+                        if (kids == null) continue;
+                        for (File k : kids) {
+                            if (k == null || !k.isDirectory()) continue;
+                            if (!isOwnTaskDirName(k.getName())) continue;
+                            String key;
+                            try {
+                                key = k.getCanonicalPath();
+                            } catch (Throwable t) {
+                                key = k.getAbsolutePath();
+                            }
+                            if (keep.contains(key)) continue;
+                            deleteTree(k);
+                        }
                     }
                 }
             });
@@ -715,6 +902,10 @@ public final class VodDownloadManager {
         String range;
         String keyUri;
         String keyIvHex;
+        /** 连续时间轴分组：播放列表里每个 #EXT-X-DISCONTINUITY 之后的分片归入下一组。 */
+        int group;
+        /** #EXTINF 标注的时长（毫秒），仅用于分段占位时长。 */
+        long durMs;
     }
 
     private static final Pattern ATTR = Pattern.compile("([A-Za-z0-9-]+)=(\"[^\"]*\"|[^,]*)");
@@ -753,10 +944,19 @@ public final class VodDownloadManager {
 
     // ================================================================ runner
 
+    /** 服务器拒绝 Range 分段请求（探测时声称支持、实际分段返回 200 等）：退回单连接下载。 */
+    private static final class RangeUnsupported extends IOException {
+        RangeUnsupported(String msg) {
+            super(msg);
+        }
+    }
+
     private final class Runner implements Runnable {
         final Task task;
         final Set<HttpURLConnection> conns = Collections.synchronizedSet(new HashSet<HttpURLConnection>());
         final Map<String, byte[]> keys = new HashMap<>();
+        /** HLS 任务已读取的字节总数（工作线程并发累加，用于进度显示）。 */
+        final AtomicLong bytesDone = new AtomicLong(0);
         volatile boolean cancelled = false;
         long lastNotify = 0L;
 
@@ -786,7 +986,7 @@ public final class VodDownloadManager {
             if (cancelled || Thread.currentThread().isInterrupted()) throw new Cancelled();
         }
 
-        void progress(boolean force) {
+        synchronized void progress(boolean force) {
             if (cancelled) return;
             long now = System.currentTimeMillis();
             if (!force && now - lastNotify < 420L) return;
@@ -825,7 +1025,7 @@ public final class VodDownloadManager {
                 }
             } finally {
                 disconnectAll();
-                if (cancelled) deleteTree(taskDir(task.id));
+                if (cancelled) deleteTree(dirFor(task));
                 synchronized (lock) {
                     // 只有当前 Runner 仍是该任务登记的 Runner 时才移除
                     Runner cur = active.get(task.id);
@@ -845,9 +1045,14 @@ public final class VodDownloadManager {
         // ------------------------------------------------------------ main flow
 
         private void download() throws Exception {
-            File dir = taskDir(task.id);
+            File dir = dirFor(task);
             deleteTree(dir);
-            if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("无法创建下载目录");
+            if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
+                throw new IOException("无法创建下载目录，请检查下载目录设置或存储访问权限");
+            }
+            if (!dir.canWrite()) {
+                throw new IOException("下载目录不可写，请检查下载目录设置或存储访问权限");
+            }
             task.bytesDone = 0;
             task.bytesTotal = 0;
             task.unitsDone = 0;
@@ -955,8 +1160,10 @@ public final class VodDownloadManager {
                 try {
                     conn = open(url, rangeHeader);
                     long expected = contentLength(conn);
-                    ByteArrayOutputStream out = new ByteArrayOutputStream(expected > 0 ? (int) Math.min(expected, 256 * 1024) : 32768);
-                    byte[] buf = new byte[16 * 1024];
+                    // 已知长度时一次性预分配（地图 / 密钥 / 播放列表通常很小），避免多次扩容拷贝
+                    int cap = expected > 0 ? (int) Math.min(expected, Math.min(maxBytes, 16L * 1024 * 1024)) : 32768;
+                    ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(cap, 1024));
+                    byte[] buf = new byte[32 * 1024];
                     int total = 0;
                     InputStream in = conn.getInputStream();
                     try {
@@ -1035,37 +1242,71 @@ public final class VodDownloadManager {
             return "";
         }
 
+        private long[] parseContentRange(String h) {
+            if (h == null) return null;
+            try {
+                String s = h.trim().toLowerCase(Locale.ROOT);
+                if (!s.startsWith("bytes")) return null;
+                s = s.substring(5).trim();
+                int slash = s.indexOf('/');
+                if (slash <= 0) return null;
+                String range = s.substring(0, slash).trim();
+                String tot = s.substring(slash + 1).trim();
+                int dash = range.indexOf('-');
+                if (dash <= 0) return null;
+                long st = Long.parseLong(range.substring(0, dash).trim());
+                long en = Long.parseLong(range.substring(dash + 1).trim());
+                long total = "*".equals(tot) ? -1L : Long.parseLong(tot);
+                return new long[]{st, en, total};
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
         private void downloadDirect(File dir, String url) throws Exception {
             String ext = extFromUrl(url);
             Exception last = null;
+            boolean noParallel = false;
             for (int attempt = 0; attempt < 2; attempt++) {
                 checkCancelled();
                 HttpURLConnection conn = null;
                 boolean ok = false;
                 try {
-                    conn = open(url, null);
+                    // 先带 Range 探测：既判断能否多连接分段并行，也顺便识别伪装成普通地址的 HLS
+                    conn = open(url, "bytes=0-");
+                    int code = 200;
+                    try {
+                        code = conn.getResponseCode();
+                    } catch (Throwable ignored) {}
                     String ct = "";
                     try {
                         ct = nz(conn.getHeaderField("Content-Type"));
                     } catch (Throwable ignored) {}
                     if (ct.toLowerCase(Locale.ROOT).contains("mpegurl")) {
                         // 实际返回的是 HLS 播放列表（地址无 .m3u8 后缀）：改用分片下载
-                        try {
-                            conn.disconnect();
-                        } catch (Throwable ignored) {}
-                        conns.remove(conn);
+                        release(conn, false);
                         conn = null;
                         ok = true;
                         downloadHls(dir, url);
                         return;
                     }
-                    long total = contentLength(conn);
-                    task.bytesTotal = total;
+                    long rangeTotal = -1;
+                    boolean rangeOk = false;
+                    if (code == 206) {
+                        long[] pr = null;
+                        try {
+                            pr = parseContentRange(conn.getHeaderField("Content-Range"));
+                        } catch (Throwable ignored) {}
+                        if (pr != null && pr[0] == 0 && pr[2] > 0 && pr[1] >= pr[0]) {
+                            rangeTotal = pr[2];
+                            rangeOk = true;
+                        }
+                    }
+                    long total = rangeOk ? rangeTotal : contentLength(conn);
+                    task.bytesTotal = total > 0 ? total : -1;
                     task.bytesDone = 0;
                     task.unitsDone = 0;
                     task.unitsTotal = 0;
-                    long done = 0;
-                    byte[] buf = new byte[64 * 1024];
                     InputStream in = conn.getInputStream();
                     // 嗅探前 16 字节：以 #EXTM3U 开头说明是伪装成普通文件的 m3u8
                     byte[] head = new byte[16];
@@ -1090,6 +1331,20 @@ public final class VodDownloadManager {
                         ext = extFromContentType(ct);
                         if (ext.isEmpty()) ext = "mp4";
                     }
+                    // 服务器支持 Range 且文件足够大：多连接分段并行（每段失败自动从断点续传）
+                    if (rangeOk && !noParallel && rangeTotal >= DIRECT_MIN_PARALLEL) {
+                        try {
+                            in.close();
+                        } catch (Throwable ignored) {}
+                        release(conn, false);
+                        conn = null;
+                        ok = true;
+                        downloadParallel(dir, url, ext, rangeTotal);
+                        return;
+                    }
+                    // 单连接下载（不支持 Range、分段被拒或小文件）
+                    long done = 0;
+                    byte[] buf = new byte[64 * 1024];
                     File part = new File(dir, "video." + ext + ".part");
                     File outFile = new File(dir, "video." + ext);
                     FileOutputStream fos = new FileOutputStream(part, false);
@@ -1135,6 +1390,8 @@ public final class VodDownloadManager {
                 } catch (Exception e) {
                     if (cancelled) throw new Cancelled();
                     last = e;
+                    // 分段续传被服务器拒绝：下一轮改为单连接完整下载
+                    if (e instanceof RangeUnsupported) noParallel = true;
                     try {
                         File[] kids = dir.listFiles();
                         if (kids != null) {
@@ -1145,7 +1402,155 @@ public final class VodDownloadManager {
                     } catch (Throwable ignored) {}
                     if (attempt == 0) sleepQuiet(700L);
                 } finally {
+                    // 单连接正常读完时 conn 仍在，保持 keep-alive；并行 / 转 HLS 时 conn 已置空
                     release(conn, ok && last == null);
+                }
+            }
+            throw last == null ? new IOException("下载失败") : last;
+        }
+
+        /** 多连接分段并行下载直连文件：各连接用 Range 写入同一 .part 文件的对应偏移，失败时从断点续传。 */
+        private void downloadParallel(File dir, final String url, String ext, final long total) throws Exception {
+            final File part = new File(dir, "video." + ext + ".part");
+            final File outFile = new File(dir, "video." + ext);
+            final int n = (int) Math.min(DIRECT_WORKERS, Math.max(1L, total / DIRECT_MIN_CHUNK));
+            final long chunk = (total + n - 1) / n;
+            final AtomicLong done = new AtomicLong(0);
+            task.bytesTotal = total;
+            task.bytesDone = 0;
+            task.unitsDone = 0;
+            task.unitsTotal = 0;
+            progress(true);
+            Log.w(TAG, "vod direct parallel " + n + " conns, " + fmtBytes(total));
+            RandomAccessFile raf = new RandomAccessFile(part, "rw");
+            raf.setLength(0);
+            raf.setLength(total);
+            ExecutorService dp = Executors.newFixedThreadPool(n);
+            CompletionService<Void> ecs = new ExecutorCompletionService<>(dp);
+            int submitted = 0;
+            try {
+                for (int i = 0; i < n; i++) {
+                    long st = i * chunk;
+                    if (st >= total) break;
+                    final long start = st;
+                    final long end = Math.min(total - 1, st + chunk - 1);
+                    ecs.submit(new Callable<Void>() {
+                        @Override
+                        public Void call() throws Exception {
+                            fetchRange(url, part, start, end, done);
+                            return null;
+                        }
+                    });
+                    submitted++;
+                }
+                int finished = 0;
+                while (finished < submitted) {
+                    checkCancelled();
+                    Future<Void> f = ecs.poll(250, TimeUnit.MILLISECONDS);
+                    if (f == null) continue;
+                    finished++;
+                    try {
+                        f.get();
+                    } catch (CancellationException ce) {
+                        throw new Cancelled();
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new Cancelled();
+                    } catch (ExecutionException ee) {
+                        Throwable c = ee.getCause();
+                        if (c instanceof Cancelled) throw (Cancelled) c;
+                        if (c instanceof Exception) throw (Exception) c;
+                        throw new IOException(c == null || c.getMessage() == null ? "下载失败" : c.getMessage());
+                    }
+                }
+                if (done.get() < total) throw new IOException("下载未完成");
+                try {
+                    raf.getFD().sync();
+                } catch (Throwable ignored) {}
+            } finally {
+                // 中断仍阻塞在 socket 读上的分段线程，避免失败后残留连接继续占用带宽
+                disconnectAll();
+                try {
+                    dp.shutdownNow();
+                } catch (Throwable ignored) {}
+                try {
+                    raf.close();
+                } catch (Throwable ignored) {}
+            }
+            if (outFile.exists()) outFile.delete();
+            if (!part.renameTo(outFile)) throw new IOException("保存文件失败");
+            task.bytesTotal = total;
+            task.bytesDone = total;
+            task.filePath = outFile.getAbsolutePath();
+        }
+
+        /**
+         * 下载 [start, end] 这一段数据并写入 file 的对应偏移。
+         * 每次重试都从本段起点整段重下（覆盖已写部分）：中途断连时对端已发数据可能错位/缺失（如部分网络栈或 CDN 节点
+         * 异常断开时），只按已收字节数从断点续写会把错位数据留在文件里且无法察觉；整段重下只多花一个分段的流量，确保数据完整。
+         */
+        private void fetchRange(String url, File file, long start, long end, AtomicLong done) throws Exception {
+            Exception last = null;
+            final int attempts = 5;
+            for (int attempt = 0; attempt < attempts; attempt++) {
+                checkCancelled();
+                long pos = start;
+                long wrote = 0;
+                HttpURLConnection conn = null;
+                boolean ok = false;
+                try {
+                    conn = open(url, "bytes=" + pos + "-" + end);
+                    int code = conn.getResponseCode();
+                    if (code != 206) throw new RangeUnsupported("服务器不支持分段续传");
+                    String cr = null;
+                    try {
+                        cr = conn.getHeaderField("Content-Range");
+                    } catch (Throwable ignored) {}
+                    long[] pr = parseContentRange(cr);
+                    if (pr != null && pr[0] != pos) throw new RangeUnsupported("服务器返回的分段范围不一致");
+                    RandomAccessFile rf = new RandomAccessFile(file, "rw");
+                    try {
+                        rf.seek(pos);
+                        InputStream in = conn.getInputStream();
+                        try {
+                            byte[] buf = new byte[64 * 1024];
+                            while (pos <= end) {
+                                checkCancelled();
+                                int want = (int) Math.min(buf.length, end - pos + 1);
+                                int n = in.read(buf, 0, want);
+                                if (n < 0) break;
+                                if (n == 0) continue;
+                                rf.write(buf, 0, n);
+                                pos += n;
+                                wrote += n;
+                                task.bytesDone = done.addAndGet(n);
+                                progress(false);
+                            }
+                        } finally {
+                            try {
+                                in.close();
+                            } catch (Throwable ignored) {}
+                        }
+                    } finally {
+                        try {
+                            rf.close();
+                        } catch (Throwable ignored) {}
+                    }
+                    if (pos <= end) throw new IOException("连接中断");
+                    ok = true;
+                    return;
+                } catch (Cancelled c) {
+                    throw c;
+                } catch (RangeUnsupported ru) {
+                    if (wrote > 0) done.addAndGet(-wrote);
+                    throw ru;
+                } catch (Exception e) {
+                    if (wrote > 0) done.addAndGet(-wrote);
+                    if (cancelled) throw new Cancelled();
+                    last = e;
+                    if (attempt < attempts - 1) sleepQuiet(250L * (attempt + 1));
+                } finally {
+                    release(conn, ok);
                 }
             }
             throw last == null ? new IOException("下载失败") : last;
@@ -1212,13 +1617,27 @@ public final class VodDownloadManager {
             long pendLen = -1;
             long pendOff = -1;
             long lastRangeNext = 0;
+            long pendDurMs = 0;
+            int group = 0;
+            boolean discPending = false;
             String[] lines = text.replace("\r", "").split("\n");
             for (String raw : lines) {
                 String line = raw == null ? "" : raw.trim();
                 if (line.isEmpty()) continue;
                 if (line.startsWith("#")) {
                     String up = line.toUpperCase(Locale.ROOT);
-                    if (up.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                    if (up.startsWith("#EXTINF:")) {
+                        try {
+                            String d = line.substring(line.indexOf(':') + 1);
+                            int comma = d.indexOf(',');
+                            if (comma >= 0) d = d.substring(0, comma);
+                            double sec = Double.parseDouble(d.trim());
+                            if (sec > 0) pendDurMs = Math.round(sec * 1000.0);
+                        } catch (Throwable ignored) {}
+                    } else if (up.equals("#EXT-X-DISCONTINUITY")) {
+                        // 时间轴断层（插播广告等）：之后的分片另起一段；否则拼接进同一个 TS 会破坏时长与拖动
+                        discPending = true;
+                    } else if (up.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
                         try {
                             mediaSeq = Long.parseLong(line.substring(line.indexOf(':') + 1).trim());
                         } catch (Throwable ignored) {}
@@ -1266,6 +1685,14 @@ public final class VodDownloadManager {
                 Seg s = new Seg();
                 s.index = segs.size();
                 s.seq = mediaSeq + s.index;
+                if (discPending) {
+                    // 只有已经下载过分片时才另起一组；播放列表开头多余的 #EXT-X-DISCONTINUITY 直接忽略
+                    if (!segs.isEmpty()) group++;
+                    discPending = false;
+                }
+                s.group = group;
+                s.durMs = pendDurMs;
+                pendDurMs = 0;
                 s.url = resolveUrl(baseUrl, line);
                 if (pendLen > 0) {
                     long start = pendOff >= 0 ? pendOff : lastRangeNext;
@@ -1284,63 +1711,118 @@ public final class VodDownloadManager {
             if (segs.isEmpty()) throw new IOException("播放列表中没有可下载的分片");
             final boolean fmp4 = mapUri != null;
             final String ext = fmp4 ? "mp4" : "ts";
-            final File part = new File(dir, "video." + ext + ".part");
-            final File outFile = new File(dir, "video." + ext);
+            final int groupCount = group + 1;
+            final int[] gStart = new int[groupCount];
+            final int[] gEnd = new int[groupCount];
+            final long[] gDur = new long[groupCount];
+            for (Seg s : segs) {
+                if (gEnd[s.group] == 0) gStart[s.group] = s.index;
+                gEnd[s.group] = s.index + 1;
+                gDur[s.group] += s.durMs;
+            }
             task.unitsTotal = segs.size();
             task.unitsDone = 0;
             task.bytesDone = 0;
             task.bytesTotal = 0;
+            bytesDone.set(0);
             progress(true);
-            Log.w(TAG, "vod hls " + segs.size() + " segs, " + (fmp4 ? "fmp4" : "ts") + ", key=" + (keyMethod != null));
+            Log.w(TAG, "vod hls " + segs.size() + " segs, " + (fmp4 ? "fmp4" : "ts") + ", key=" + (keyMethod != null)
+                    + ", workers=" + HLS_WORKERS + ", groups=" + groupCount);
 
             byte[] mapBytes = fmp4 ? fetchBytes(mapUri, MAX_MAP_BYTES, null) : null;
             ExecutorService segPool = Executors.newFixedThreadPool(HLS_WORKERS);
-            final List<Future<byte[]>> inflight = new ArrayList<>();
-            RandomAccessFile raf = null;
+            final List<Future<Long>> inflight = new ArrayList<>();
             int submitNext = 0;
+            int nextAppend = 0;
+            byte[] copyBuf = new byte[128 * 1024];
             try {
-                raf = new RandomAccessFile(part, "rw");
-                raf.setLength(0);
-                if (mapBytes != null) raf.write(mapBytes);
-                long bytesDone = mapBytes == null ? 0 : mapBytes.length;
                 int initial = Math.min(segs.size(), HLS_WINDOW);
                 for (; submitNext < initial; submitNext++) {
-                    inflight.add(submitSeg(segPool, segs.get(submitNext)));
+                    inflight.add(submitSeg(segPool, dir, segs.get(submitNext)));
                 }
-                int nextWrite = 0;
-                while (nextWrite < segs.size()) {
+                for (int g = 0; g < groupCount; g++) {
                     checkCancelled();
-                    Future<byte[]> f = inflight.remove(0);
-                    byte[] data;
+                    File outFile = new File(dir, partFileName(g, groupCount, ext));
+                    File part = new File(dir, outFile.getName() + ".part");
+                    FileOutputStream fos = null;
+                    BufferedOutputStream out = null;
                     try {
-                        data = f.get();
-                    } catch (CancellationException ce) {
-                        throw new Cancelled();
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        throw new Cancelled();
-                    } catch (ExecutionException ee) {
-                        Throwable c = ee.getCause();
-                        if (c instanceof Cancelled) throw (Cancelled) c;
-                        if (c instanceof Exception) throw (Exception) c;
-                        throw new IOException(c == null || c.getMessage() == null ? "分片下载失败" : c.getMessage());
+                        fos = new FileOutputStream(part, false);
+                        out = new BufferedOutputStream(fos, 128 * 1024);
+                        if (g == 0 && mapBytes != null) {
+                            out.write(mapBytes);
+                            task.bytesDone = bytesDone.addAndGet(mapBytes.length);
+                        }
+                        for (int i = gStart[g]; i < gEnd[g]; i++) {
+                            checkCancelled();
+                            Future<Long> f = inflight.remove(0);
+                            long segLen;
+                            try {
+                                segLen = f.get();
+                            } catch (CancellationException ce) {
+                                throw new Cancelled();
+                            } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                                throw new Cancelled();
+                            } catch (ExecutionException ee) {
+                                Throwable c = ee.getCause();
+                                if (c instanceof Cancelled) throw (Cancelled) c;
+                                if (c instanceof Exception) throw (Exception) c;
+                                throw new IOException(c == null || c.getMessage() == null ? "分片下载失败" : c.getMessage());
+                            }
+                            checkCancelled();
+                            if (segLen <= 0) throw new IOException("分片内容为空");
+                            File segFile = segFile(dir, i);
+                            FileInputStream fis = new FileInputStream(segFile);
+                            try {
+                                int n;
+                                while ((n = fis.read(copyBuf)) != -1) {
+                                    checkCancelled();
+                                    if (n > 0) out.write(copyBuf, 0, n);
+                                }
+                            } finally {
+                                try {
+                                    fis.close();
+                                } catch (Throwable ignored) {}
+                            }
+                            //noinspection ResultOfMethodCallIgnored
+                            segFile.delete();
+                            task.unitsDone = ++nextAppend;
+                            progress(false);
+                            if (submitNext < segs.size()) {
+                                inflight.add(submitSeg(segPool, dir, segs.get(submitNext++)));
+                            }
+                        }
+                        out.flush();
+                        try {
+                            fos.getFD().sync();
+                        } catch (Throwable ignored) {}
+                    } finally {
+                        try {
+                            if (out != null) out.close();
+                        } catch (Throwable ignored) {}
+                        try {
+                            if (fos != null) fos.close();
+                        } catch (Throwable ignored) {}
                     }
-                    checkCancelled();
-                    if (data == null || data.length == 0) throw new IOException("分片内容为空");
-                    raf.write(data);
-                    bytesDone += data.length;
-                    task.unitsDone = ++nextWrite;
-                    task.bytesDone = bytesDone;
-                    progress(false);
-                    if (submitNext < segs.size()) {
-                        inflight.add(submitSeg(segPool, segs.get(submitNext++)));
-                    }
+                    if (outFile.exists()) outFile.delete();
+                    if (!part.renameTo(outFile)) throw new IOException("保存文件失败");
                 }
-                try {
-                    raf.getFD().sync();
-                } catch (Throwable ignored) {}
+                if (groupCount > 1) {
+                    // 多段下载：写入分段索引（文件名 + 占位时长），播放时按顺序合并为一条连续时间轴
+                    StringBuilder sb = new StringBuilder();
+                    for (int g = 0; g < groupCount; g++) {
+                        long dur = gDur[g] > 0 ? gDur[g] : 3000L * Math.max(1, gEnd[g] - gStart[g]);
+                        sb.append(partFileName(g, groupCount, ext)).append('\t').append(dur).append('\n');
+                    }
+                    File idxTmp = new File(dir, PARTS_FILE + ".part");
+                    writeTextFile(idxTmp, sb.toString());
+                    File idxFile = new File(dir, PARTS_FILE);
+                    if (idxFile.exists()) idxFile.delete();
+                    if (!idxTmp.renameTo(idxFile)) throw new IOException("保存分段索引失败");
+                }
             } finally {
-                for (Future<byte[]> f : inflight) {
+                for (Future<Long> f : inflight) {
                     try {
                         f.cancel(true);
                     } catch (Throwable ignored) {}
@@ -1348,41 +1830,147 @@ public final class VodDownloadManager {
                 try {
                     segPool.shutdownNow();
                 } catch (Throwable ignored) {}
-                try {
-                    if (raf != null) raf.close();
-                } catch (Throwable ignored) {}
                 disconnectAll();
+                for (int i = 0; i < segs.size(); i++) {
+                    File sf = segFile(dir, i);
+                    if (sf.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        sf.delete();
+                    }
+                }
             }
-            if (task.unitsDone < segs.size()) throw new IOException("下载未完成");
-            if (outFile.exists()) outFile.delete();
-            if (!part.renameTo(outFile)) throw new IOException("保存文件失败");
-            task.filePath = outFile.getAbsolutePath();
+            if (nextAppend < segs.size()) throw new IOException("下载未完成");
+            task.filePath = new File(dir, partFileName(0, groupCount, ext)).getAbsolutePath();
         }
 
-        private Future<byte[]> submitSeg(ExecutorService segPool, final Seg s) {
-            return segPool.submit(new Callable<byte[]>() {
+        /** 分段文件名：没有时间轴断层时仍是单个 video.ts / video.mp4；有断层时拆为 video.part01.ts、video.part02.ts… */
+        private String partFileName(int groupIdx, int groupCount, String ext) {
+            if (groupCount <= 1) return "video." + ext;
+            return String.format(Locale.ROOT, "video.part%02d.%s", groupIdx + 1, ext);
+        }
+
+        private void writeTextFile(File f, String text) throws IOException {
+            FileOutputStream fo = new FileOutputStream(f, false);
+            try {
+                fo.write(text.getBytes("UTF-8"));
+                try {
+                    fo.getFD().sync();
+                } catch (Throwable ignored) {}
+            } finally {
+                try {
+                    fo.close();
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        /** 分片临时文件：先由工作线程流式写入各自文件，主线程再按分片顺序拼接到最终的 video.*.part。 */
+        private File segFile(File dir, int index) {
+            return new File(dir, String.format(Locale.ROOT, "video.seg%05d.part", index));
+        }
+
+        private Future<Long> submitSeg(ExecutorService segPool, final File dir, final Seg s) {
+            return segPool.submit(new Callable<Long>() {
                 @Override
-                public byte[] call() throws Exception {
-                    return fetchSeg(s);
+                public Long call() throws Exception {
+                    return fetchSegToFile(s, segFile(dir, s.index));
                 }
             });
         }
 
-        private byte[] fetchSeg(Seg s) throws Exception {
-            checkCancelled();
-            byte[] data = fetchBytes(s.url, MAX_SEGMENT_BYTES, s.range);
-            if (s.keyUri != null) {
-                byte[] key = getKey(s.keyUri);
-                byte[] iv = ivFor(s);
+        /** 下载单个 HLS 分片（必要时流式 AES-128 解密）到临时文件，返回解密后的字节数；失败自动重试。 */
+        private long fetchSegToFile(Seg s, File outFile) throws Exception {
+            Exception last = null;
+            final int attempts = 3;
+            for (int attempt = 0; attempt < attempts; attempt++) {
+                checkCancelled();
+                HttpURLConnection conn = null;
+                boolean ok = false;
+                long added = 0;
                 try {
-                    Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
-                    c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
-                    data = c.doFinal(data);
-                } catch (Throwable e) {
-                    throw new IOException("分片解密失败");
+                    conn = open(s.url, s.range);
+                    long expected = contentLength(conn);
+                    Cipher cipher = null;
+                    if (s.keyUri != null) {
+                        byte[] key = getKey(s.keyUri);
+                        byte[] iv = ivFor(s);
+                        try {
+                            cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+                            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
+                        } catch (Throwable e) {
+                            throw new IOException("分片解密失败");
+                        }
+                    }
+                    long raw = 0;
+                    long total = 0;
+                    FileOutputStream fos = new FileOutputStream(outFile, false);
+                    try {
+                        InputStream in = conn.getInputStream();
+                        try {
+                            byte[] buf = new byte[64 * 1024];
+                            int n;
+                            while ((n = in.read(buf)) != -1) {
+                                checkCancelled();
+                                if (n == 0) continue;
+                                raw += n;
+                                if (raw > MAX_SEGMENT_BYTES) throw new IOException("分片数据过大");
+                                if (cipher != null) {
+                                    byte[] dec = cipher.update(buf, 0, n);
+                                    if (dec != null && dec.length > 0) {
+                                        fos.write(dec);
+                                        total += dec.length;
+                                    }
+                                } else {
+                                    fos.write(buf, 0, n);
+                                    total += n;
+                                }
+                                added += n;
+                                task.bytesDone = bytesDone.addAndGet(n);
+                                progress(false);
+                            }
+                            if (cipher != null) {
+                                byte[] fin;
+                                try {
+                                    fin = cipher.doFinal();
+                                } catch (Throwable e) {
+                                    throw new IOException("分片解密失败");
+                                }
+                                if (fin != null && fin.length > 0) {
+                                    fos.write(fin);
+                                    total += fin.length;
+                                }
+                            }
+                        } finally {
+                            try {
+                                in.close();
+                            } catch (Throwable ignored) {}
+                        }
+                    } finally {
+                        try {
+                            fos.close();
+                        } catch (Throwable ignored) {}
+                    }
+                    if (expected > 0 && raw < expected) throw new IOException("连接中断");
+                    if (total <= 0) throw new IOException("分片内容为空");
+                    ok = true;
+                    return total;
+                } catch (Cancelled c) {
+                    throw c;
+                } catch (Exception e) {
+                    if (cancelled) throw new Cancelled();
+                    last = e;
+                    // 重试会重新下载该分片，回退已计入的进度避免重复统计
+                    if (added != 0) {
+                        task.bytesDone = bytesDone.addAndGet(-added);
+                        added = 0;
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    outFile.delete();
+                    if (attempt < attempts - 1) sleepQuiet(350L * (attempt + 1));
+                } finally {
+                    release(conn, ok);
                 }
             }
-            return data;
+            throw last == null ? new IOException("分片下载失败") : last;
         }
 
         private byte[] getKey(String uri) throws Exception {

@@ -48,7 +48,7 @@ public final class Ui {
     public static int PILL_BG = 0xFF1E2530;
     public static final int WHITE = 0xFFFFFFFF;
 
-    /** 按主题重写 UI 色板（深色恢复原始值，浅色换白底深字，2027新年换酒红底 + 鎏金强调）。 */
+    /** 按主题重写 UI 色板（深色恢复原始值，浅色换白底深字，2027新年换墨青底 + 鎏金强调 + 朱砂选中）。 */
     static void applyTheme(int kind) {
         if (kind == AppTheme.KIND_LIGHT) {
             BG = 0xFFF1F5F9;
@@ -71,25 +71,26 @@ public final class Ui {
             ICON_TEXT_LIGHT = 0xFF1D4ED8;
             PILL_BG = 0xFFE2E8F0;
         } else if (kind == AppTheme.KIND_NEW_YEAR) {
-            BG = 0xFF1A0709;
-            BG_DEEP = 0xFF120406;
-            CARD = 0xFF2A0D11;
-            CARD_HOVER = 0xFF3A151C;
-            PANEL = 0xFF2A0D11;
-            NAV_BG = 0xFF150507;
-            ACTIVE = 0xFF4E1A22;
-            ACTIVE_STROKE = 0xFFD4A24C;
-            ACCENT = 0xFFFFC857;
-            TEXT_PRIMARY = 0xFFFFF3E0;
-            TEXT_TITLE = 0xFFFFEAD1;
-            TEXT_SOFT = 0xFFF3DAC8;
-            TEXT_MUTED = 0xFFC9A38F;
-            TEXT_DIM = 0xFFB58C76;
-            TEXT_FAINT = 0xFFA87C66;
-            ICON_BG = 0xFF3D171E;
-            ICON_TEXT = 0xFFFFD98A;
-            ICON_TEXT_LIGHT = 0xFFFFD98A;
-            PILL_BG = 0xFF3A151C;
+            // 国风「朱砂鎏金 · 青绿山水」：墨青底 + 鎏金强调 + 朱砂选中
+            BG = 0xFF0C1517;
+            BG_DEEP = 0xFF070D0F;
+            CARD = 0xFF112024;
+            CARD_HOVER = 0xFF1C3236;
+            PANEL = 0xFF112024;
+            NAV_BG = 0xFF0A1214;
+            ACTIVE = 0xFF5A1D18;
+            ACTIVE_STROKE = 0xFFD9A84E;
+            ACCENT = 0xFFE8B54F;
+            TEXT_PRIMARY = 0xFFFFF4E2;
+            TEXT_TITLE = 0xFFFCE9C8;
+            TEXT_SOFT = 0xFFEAD9BD;
+            TEXT_MUTED = 0xFFC0AE90;
+            TEXT_DIM = 0xFFAE9A7C;
+            TEXT_FAINT = 0xFF94805F;
+            ICON_BG = 0xFF1C3438;
+            ICON_TEXT = 0xFFF0C36A;
+            ICON_TEXT_LIGHT = 0xFFE9B44C;
+            PILL_BG = 0xFF1B3034;
         } else {
             BG = 0xFF0F0F14;
             BG_DEEP = 0xFF0B0B0E;

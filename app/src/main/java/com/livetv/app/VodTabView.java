@@ -1,5 +1,6 @@
 package com.livetv.app;
 
+import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -37,6 +38,7 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -181,10 +183,14 @@ public class VodTabView extends FrameLayout {
     // ---- 下载栏目（离线下载任务 + 本地播放）
     private LinearLayout downloadsView;
     private TextView downloadsSummary;
+    private TextView downloadsDirView;
     private TextView downloadsEmpty;
     private RecyclerView dlList;
     private DownloadAdapter dlAdapter;
     private static final Object PAYLOAD_DL_REFRESH = new Object();
+    /** 下载前若缺少存储权限：先记住要执行的选集 / 下载动作，授权返回后自动继续。 */
+    private Runnable pendingStorageAction;
+    private boolean awaitingStorageGrant = false;
 
     private LinearLayout footerBar;
     private TextView footerHealth;
@@ -230,6 +236,10 @@ public class VodTabView extends FrameLayout {
     private static final String LOC_DOWNLOADS = "DOWNLOADS";
     private final java.util.ArrayList<NavLoc> navStack = new java.util.ArrayList<>();
     private boolean restoringNav = false;
+    /** 电视端「焦点落在栏目胶囊上即切换栏目」：重建标签行 / 程序化恢复焦点期间暂停，避免误切。 */
+    private boolean navSuppressFocusSwitch = false;
+    /** 标签行重建代数：过期的焦点切换任务据此作废。 */
+    private int navRowGen = 0;
 
     private static final class NavLoc {
         final String mode, classId, className;
@@ -302,7 +312,7 @@ public class VodTabView extends FrameLayout {
     private LinearLayout groupRow;
     private final List<TextView> groupChips = new ArrayList<>();
     private TextView epLabel;
-    /** 选集标题行：左侧 选集 文字，右侧「下载全集 / 下载本片」按钮。 */
+    /** 选集标题行：左侧 选集 文字，右侧「↓ 选集下载 / ↓ 下载本片」按钮。 */
     private LinearLayout epHeadRow;
     private TextView dlBtn;
     private RecyclerView epGrid;
@@ -320,6 +330,8 @@ public class VodTabView extends FrameLayout {
     private int lastOpenedPos = 0;
     /** 当前详情是否由搜索结果打开：返回列表时优先恢复搜索结果弹窗（结果保持原样）。 */
     private boolean detailFromSearch = false;
+    /** 电视端从播放器（影视 / 直播全屏）返回后：下一轮 onHomeResumed 把焦点交回当前栏目的胶囊（视频 → 栏目）。 */
+    private boolean returnToNavPending = false;
     /** 2027 新年主题：背景装饰层（海报字「2027」/ 毛笔「新年快乐」/ 飘雪；其他主题为 null）。 */
     private SnowfallView snowView;
 
@@ -491,9 +503,13 @@ public class VodTabView extends FrameLayout {
         if (pullRefView != null) mainArea.bringChildToFront(pullRefView);
     }
 
-    /** Restores the 直播 menu on launch when it was the last mode; otherwise the 推荐 grid loads. */
+    /**
+     * Restores the 直播 menu on launch when it was the last mode, or always when 电视端「直播模式」 is on
+     * (开机自启 / 每次打开应用都直接进入直播界面); otherwise the 推荐 grid loads.
+     */
     public void restoreInitialMode() {
-        if (prefs == null || liveTab == null || prefs.getLastTab() != 0) return;
+        if (prefs == null || liveTab == null) return;
+        if (prefs.getLastTab() != 0 && !prefs.getLiveMode()) return;
         liveMode = true;
         grid.setVisibility(View.GONE);
         stateBox.setVisibility(View.GONE);
@@ -524,12 +540,54 @@ public class VodTabView extends FrameLayout {
     /** Called by the activity in onResume: resumes the live preview or refreshes the VOD grid. */
     public void onHomeResumed() {
         homeResumed = true;
+        if (awaitingStorageGrant) handleStorageReturn();
         if (liveMode) {
             if (liveTab != null && !liveTab.isShown()) liveTab.onShown();
+            if (consumeReturnToNav()) focusNavAfterResume();
             return;
         }
-        if (settingsMode) return;
+        if (settingsMode) {
+            if (consumeReturnToNav()) focusNavAfterResume();
+            return;
+        }
+        if (consumeReturnToNav() && !Ui.isCompact(getContext())) {
+            // 电视端：从视频播放器返回 → 收起详情页，回到当前栏目并把焦点落在栏目标签上（视频 → 栏目）
+            if (detailVisible) {
+                detailFromSearch = false;
+                showBrowse();
+            }
+            onShown();
+            focusNavAfterResume();
+            return;
+        }
         onShown();
+    }
+
+    private boolean consumeReturnToNav() {
+        if (!returnToNavPending) return false;
+        returnToNavPending = false;
+        return true;
+    }
+
+    /** 重建列表等操作结束后，把焦点放回当前栏目的标签胶囊（下一帧执行，晚于 onShown 里的焦点恢复）。 */
+    private void focusNavAfterResume() {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (detailVisible) return;
+                focusSelectedNavPill();
+            }
+        });
+    }
+
+    /** 影视播放器已关闭（宿主收到 activity result 时调用）：电视端返回后先回到栏目。 */
+    public void onVideoPlayerClosed() {
+        returnToNavPending = true;
+    }
+
+    /** 直播全屏播放器已关闭（宿主 onActivityResult 时调用）：电视端返回后先回到栏目。 */
+    public void onLivePlayerClosed() {
+        returnToNavPending = true;
     }
 
     /** Called by the activity in onPause: releases the live preview player. */
@@ -588,6 +646,11 @@ public class VodTabView extends FrameLayout {
     }
 
     private void enterSettings() {
+        enterSettings(true);
+    }
+
+    /** @param focusContent false 时只切到设置页、不把焦点从栏目胶囊移走（遥控器焦点自动切换用）。 */
+    private void enterSettings(boolean focusContent) {
         if (detailVisible || settingsTab == null) return;
         if (liveMode) exitLive();
         if (mineMode) {
@@ -606,7 +669,7 @@ public class VodTabView extends FrameLayout {
         settingsTab.setVisibility(View.VISIBLE);
         settingsTab.refreshRows();
         refreshNavSelection();
-        settingsTab.focusDefault();
+        if (focusContent) settingsTab.focusDefault();
     }
 
     private void exitSettings(boolean toVod) {
@@ -989,8 +1052,15 @@ public class VodTabView extends FrameLayout {
 
         downloadsSummary = Ui.tv(c, "", 12.5f, VodTheme.MUTED, 400);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        slp.bottomMargin = Ui.dp(c, 10);
+        slp.bottomMargin = Ui.dp(c, 3);
         downloadsView.addView(downloadsSummary, slp);
+
+        downloadsDirView = Ui.tv(c, "", 11.5f, VodTheme.MUTED, 400);
+        downloadsDirView.setSingleLine(true);
+        downloadsDirView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        dlp.bottomMargin = Ui.dp(c, 9);
+        downloadsView.addView(downloadsDirView, dlp);
 
         dlList = new RecyclerView(c);
         dlList.setLayoutManager(new LinearLayoutManager(c));
@@ -1002,7 +1072,7 @@ public class VodTabView extends FrameLayout {
         dlList.setAdapter(dlAdapter);
         downloadsView.addView(dlList, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
 
-        downloadsEmpty = Ui.multiTv(c, "还没有下载的视频\n\n在影视详情页点击「↓ 下载全集 / 下载本片」，\n即可把视频缓存到本机，断网也能在这里离线播放。", 13f, VodTheme.MUTED, 400);
+        downloadsEmpty = Ui.multiTv(c, "还没有下载的视频\n\n在影视详情页点击「↓ 选集下载 / 下载本片」，\n勾选要下载的剧集即可缓存到本机，\n断网也能在这里离线播放。", 13f, VodTheme.MUTED, 400);
         downloadsEmpty.setGravity(Gravity.CENTER);
         downloadsEmpty.setEllipsize(null);
         downloadsEmpty.setLineSpacing(Ui.dp(c, 5), 1f);
@@ -1043,6 +1113,11 @@ public class VodTabView extends FrameLayout {
         if (downloadsView == null || dlAdapter == null) return;
         List<VodDownloadManager.Task> now = VodDownloadManager.get(getContext()).tasks();
         dlAdapter.applyTasks(now);
+        if (downloadsDirView != null) {
+            Context c = getContext();
+            downloadsDirView.setText("保存位置：" + DownloadStorage.displayPath(c, DownloadStorage.currentDir(c))
+                    + "（可在「设置 → 离线下载」修改）");
+        }
         boolean empty = now.isEmpty();
         downloadsEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
         dlList.setVisibility(empty ? View.GONE : View.VISIBLE);
@@ -1258,7 +1333,7 @@ public class VodTabView extends FrameLayout {
         i.putExtra(VodPlayerActivity.EXTRA_SOURCE_NAME, "已下载");
         i.putExtra(VodPlayerActivity.EXTRA_PIC, t.pic == null ? "" : t.pic);
         Log.w(TAG, "vod download play " + t.title + " ep=" + (start + 1) + "/" + urls.size() + " file=" + t.filePath);
-        getContext().startActivity(i);
+        launchVodPlayer(i);
     }
 
     private void addKbdHint(LinearLayout parent, Context c, String[] keys, String label) {
@@ -1347,7 +1422,14 @@ public class VodTabView extends FrameLayout {
         detailBack.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                showBrowse();
+                if (!Ui.isCompact(getContext())) {
+                    // 电视端「返回」按钮与遥控器返回键同一层级：详情 → 栏目
+                    detailFromSearch = false;
+                    showBrowse();
+                    focusSelectedNavPill();
+                } else {
+                    showBrowse();
+                }
             }
         });
 
@@ -1474,7 +1556,7 @@ public class VodTabView extends FrameLayout {
         groupScroll.addView(groupRow, new HorizontalScrollView.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
-        // episodes header: 选集 label + 「下载全集 / 下载本片」chip
+        // episodes header: 选集 label + 「↓ 选集下载 / ↓ 下载本片」chip
         epHeadRow = new LinearLayout(c);
         epHeadRow.setOrientation(LinearLayout.HORIZONTAL);
         epHeadRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1482,7 +1564,7 @@ public class VodTabView extends FrameLayout {
         epHeadRow.addView(epLabel, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
         dlBtn = new TextView(c);
-        dlBtn.setText("↓ 下载全集");
+        dlBtn.setText("↓ 选集下载");
         Ui.textSize(dlBtn, 12.5f);
         dlBtn.setTypeface(Ui.font(c, 600));
         dlBtn.setIncludeFontPadding(false);
@@ -1504,7 +1586,7 @@ public class VodTabView extends FrameLayout {
         dlBtn.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                confirmDownloadGroup();
+                onDetailDownloadClick();
             }
         });
         dlBtn.setOnKeyListener(new OnKeyListener() {
@@ -2359,44 +2441,38 @@ public class VodTabView extends FrameLayout {
     }
 
     /**
-     * BACK handling. 影视详情 → 关闭详情回到打开它的卡片。
-     * 电视端（非 compact）：在某个栏目里按返回，先回到该栏目的标签胶囊（停留在当前栏目，焦点落在
-     * 该栏目标签上）；焦点已在栏目胶囊行时再按返回，才回到上一个栏目 / 分类；没有上一处时返回
-     * false 由宿主退出应用（设置 / 历史 / 我的源没有上一处时回到默认栏目）。手机端保持原有返回逻辑。
+     * BACK handling. 影视详情 → 关闭详情回到打开它的卡片（电视端回到栏目胶囊）。
+     * 电视端（非 compact）严格按「视频 → 栏目 → 搜索 → 退出」的层级逐级后退：
+     * 任意内容区（节目 / 直播 / 视频详情 / 设置 / 下载 / 历史…）→ 当前栏目的标签胶囊；
+     * 焦点已在栏目胶囊行 → 顶部「搜索」；
+     * 焦点已在顶部状态栏（搜索 / 当前源）→ 返回 false，由宿主弹「再按一次退出程序」/ 退出。
+     * 手机端保持原有返回逻辑。
      */
     public boolean handleBack() {
         if (detailVisible) {
-            showBrowse();
+            if (!Ui.isCompact(getContext())) {
+                // 电视端：详情页（视频）返回 → 栏目（不直接弹回搜索结果弹窗，搜索是下一层）
+                detailFromSearch = false;
+                showBrowse();
+                focusSelectedNavPill();
+            } else {
+                showBrowse();
+            }
             return true;
         }
         if (!Ui.isCompact(getContext())) {
-            // 内容区 / 直播页 / 设置页 / 顶部状态栏：按返回先回到当前栏目的标签胶囊
             View f = findFocus();
-            if (!isDescendant(navRow, f)) {
-                if (focusSelectedNavPill()) return true;
-            }
-            // 已在栏目胶囊行：回到上一个栏目 / 分类
-            if (popNavToPrevious()) return true;
-            if (settingsMode) {
-                exitSettings(true);
-                focusSelectedNavPill();
+            if (isDescendant(navRow, f)) {
+                // 栏目 → 搜索
+                requestFocusCompat(searchChip);
                 return true;
             }
-            if (mineMode) {
-                leaveMine();
-                focusSelectedNavPill();
-                return true;
+            if (f == searchChip || f == sourceChip) {
+                // 已在最高层「搜索」：交给宿主处理退出提示 / 退出
+                return false;
             }
-            if (downloadsMode) {
-                leaveDownloads();
-                focusSelectedNavPill();
-                return true;
-            }
-            if (historyMode) {
-                leaveHistory();
-                focusSelectedNavPill();
-                return true;
-            }
+            // 视频 / 直播 / 设置 / 下载 / 历史 / 状态栏等任意位置 → 当前栏目的标签胶囊
+            if (focusSelectedNavPill()) return true;
             return false;
         }
         // ---- 手机端（compact）原有逻辑
@@ -2555,33 +2631,64 @@ public class VodTabView extends FrameLayout {
     }
 
     private void rebuildNavRow() {
-        navRow.removeAllViews();
-        navPills.clear();
-        navIds.clear();
-        // 直播固定在最前；默认进入的推荐栏目仍由 selectedClassId == null 决定，不受标签顺序影响
-        addNavPill("直播", NAV_LIVE);
-        addNavPill("推荐", NAV_ALL);
-        addNavPill("历史", NAV_HISTORY);
-        Set<String> seenLabels = new HashSet<>();
-        int addedClasses = 0;
-        for (VodApi.VodClass vc : topClasses) {
-            if (vc.id.isEmpty() || vc.name.isEmpty()) continue;
-            String label = topPillLabel(vc);
-            if (!seenLabels.add(label)) continue;
-            if (addedClasses >= MAX_TOP_PILLS) break;
-            addNavPill(label, vc.id);
-            addedClasses++;
+        // 记录重建前焦点所在的标签：重建后让焦点落回原标签（或当前选中标签），
+        // 期间暂停「焦点即切换」，避免刷新分类 / 换源 / 自动发现后焦点跳到别的栏目。
+        View oldFocus = findFocus();
+        boolean navHadFocus = isDescendant(navRow, oldFocus);
+        String oldFocusId = null;
+        if (navHadFocus) {
+            int fi = navPills.indexOf(oldFocus);
+            if (fi >= 0 && fi < navIds.size()) oldFocusId = navIds.get(fi);
         }
-        if (!topClasses.isEmpty() && allClasses.size() > topClasses.size() + 1) {
-            addNavPill("全部分类", NAV_MORE);
+        navRowGen++;
+        navSuppressFocusSwitch = true;
+        try {
+            navRow.removeAllViews();
+            navPills.clear();
+            navIds.clear();
+            // 直播固定在最前；默认进入的推荐栏目仍由 selectedClassId == null 决定，不受标签顺序影响
+            addNavPill("直播", NAV_LIVE);
+            addNavPill("推荐", NAV_ALL);
+            addNavPill("历史", NAV_HISTORY);
+            Set<String> seenLabels = new HashSet<>();
+            int addedClasses = 0;
+            for (VodApi.VodClass vc : topClasses) {
+                if (vc.id.isEmpty() || vc.name.isEmpty()) continue;
+                String label = topPillLabel(vc);
+                if (!seenLabels.add(label)) continue;
+                if (addedClasses >= MAX_TOP_PILLS) break;
+                addNavPill(label, vc.id);
+                addedClasses++;
+            }
+            if (!topClasses.isEmpty() && allClasses.size() > topClasses.size() + 1) {
+                addNavPill("全部分类", NAV_MORE);
+            }
+            addNavPill("下载", NAV_DOWNLOADS);
+            addNavPill("我的源", NAV_MINE);
+            addNavPill("设置", NAV_SETTINGS);
+            refreshNavSelection();
+            // 标签数量 / 文字宽度变化会改变可用的安全边距，同步刷新标签行、网格与头部栏
+            applyBrowseLayout();
+            applyHeaderSidePadding();
+            if (navHadFocus) {
+                int target = oldFocusId == null ? -1 : navIds.indexOf(oldFocusId);
+                if (target < 0) {
+                    for (int i = 0; i < navIds.size(); i++) {
+                        if (pillSelected(navIds.get(i))) {
+                            target = i;
+                            break;
+                        }
+                    }
+                }
+                if (target >= 0 && target < navPills.size()) {
+                    TextView pv = navPills.get(target);
+                    pv.requestFocus();
+                    revealNavPill(pv);
+                }
+            }
+        } finally {
+            navSuppressFocusSwitch = false;
         }
-        addNavPill("下载", NAV_DOWNLOADS);
-        addNavPill("我的源", NAV_MINE);
-        addNavPill("设置", NAV_SETTINGS);
-        refreshNavSelection();
-        // 标签数量 / 文字宽度变化会改变可用的安全边距，同步刷新标签行、网格与头部栏
-        applyBrowseLayout();
-        applyHeaderSidePadding();
     }
 
     public void addNavPill(String label, final String id) {
@@ -2616,6 +2723,14 @@ public class VodTabView extends FrameLayout {
             @Override
             public void onClick(View v) {
                 onNavClicked(id, labelF);
+            }
+        });
+        // 电视端：遥控器把焦点移到某个栏目上就直接切到该栏目（无需按 OK 确认）
+        final int gen = navRowGen;
+        pill.setOnFocusChangeListener(new OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus) onNavFocused(v, id, labelF, gen);
             }
         });
         navPills.add(pill);
@@ -2672,12 +2787,44 @@ public class VodTabView extends FrameLayout {
             showAllClassesDialog();
             return;
         }
-        // 电视端：再次点击已选中的栏目 = 刷新当前栏目（第一次点击只负责选中）；
+        // 电视端：点击已选中的栏目 = 刷新当前栏目（切换栏目时焦点移上去就已自动切好）；
         // 手机端不再通过重复点击栏目刷新，改为在栏目内容顶部下拉刷新。
         if (pillSelected(id)) {
             if (!Ui.isCompact(getContext())) refreshSelectedNav(id);
             return;
         }
+        switchNav(id, label, true);
+    }
+
+    /**
+     * 电视端遥控器焦点移到栏目胶囊上即切换栏目（无需按 OK 确认）。
+     * 与点击切换的区别：不把焦点自动跳进内容区，方便继续用 ← / → 浏览其它栏目；
+     * 「全部分类」不是栏目页（点击才弹出分类选择框），不随焦点切换。
+     */
+    private void onNavFocused(final View pill, final String id, final String label, final int gen) {
+        if (Ui.isCompact(getContext())) return;
+        if (NAV_MORE.equals(id)) return;
+        if (navSuppressFocusSwitch) return;
+        if (pillSelected(id)) return;
+        // 延后到下一帧：焦点在标签行内快速移动时只切换最终停留的栏目，避免连续加载中间栏目
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (gen != navRowGen) return;
+                if (pill.getParent() != navRow || !pill.hasFocus()) return;
+                if (navSuppressFocusSwitch) return;
+                if (pillSelected(id) || NAV_MORE.equals(id)) return;
+                switchNav(id, label, false);
+            }
+        });
+    }
+
+    /**
+     * 切换栏目。focusContent=true（点击切换）时沿用原行为：切完把焦点移进内容区；
+     * false（遥控器焦点自动切换）时焦点留在栏目胶囊上。
+     */
+    private void switchNav(String id, String label, boolean focusContent) {
+        if (pillSelected(id)) return;
         if (!Ui.isCompact(getContext())) {
             NavLoc target;
             if (NAV_LIVE.equals(id)) target = new NavLoc(LOC_LIVE, null, null);
@@ -2689,18 +2836,19 @@ public class VodTabView extends FrameLayout {
             pushCurrentNav(target);
         }
         if (NAV_LIVE.equals(id)) {
-            enterLive(true);
+            enterLive(focusContent);
             return;
         }
         if (NAV_SETTINGS.equals(id)) {
-            enterSettings();
+            enterSettings(focusContent);
             return;
         }
         // Every VOD pill leaves the 直播 / 设置 screens first.
         if (liveMode) exitLive();
         if (settingsMode) exitSettings(true);
         if (NAV_HISTORY.equals(id)) {
-            showHistory();
+            // showHistory(focusPill)：true 保持焦点在胶囊上，false 把焦点移进首张历史卡片
+            showHistory(!focusContent);
             return;
         }
         if (NAV_DOWNLOADS.equals(id)) {
@@ -2708,7 +2856,7 @@ public class VodTabView extends FrameLayout {
                 mineMode = false;
                 sourcesView.setVisibility(View.GONE);
             }
-            showDownloads();
+            showDownloads(focusContent);
             return;
         }
         if (NAV_MINE.equals(id)) {
@@ -2717,12 +2865,14 @@ public class VodTabView extends FrameLayout {
                 if (downloadsView != null) downloadsView.setVisibility(View.GONE);
             }
             showMine();
-            main.post(new Runnable() {
-                @Override
-                public void run() {
-                    focusFirstMineAction();
-                }
-            });
+            if (focusContent) {
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        focusFirstMineAction();
+                    }
+                });
+            }
             return;
         }
         boolean wasMine = mineMode;
@@ -2748,24 +2898,29 @@ public class VodTabView extends FrameLayout {
             if (selectedClassId == null && state == ST_READY && loadedOnce) {
                 rebuildRows();
                 syncStateBox();
-                focusFirstContentCard();
+                if (focusContent) focusFirstContentCard();
+                else focusSelectedNavPill();
                 return;
             }
             selectedClassId = null;
             selectedClassName = "全部";
             refreshNavSelection();
-            pendingFocusGrid = true;
+            pendingFocusGrid = focusContent;
             loadFirstPage(false);
             return;
         }
         if (!wasMine && !wasHistory && !wasDownloads && id.equals(selectedClassId)) {
+            if (!focusContent) {
+                focusSelectedNavPill();
+                return;
+            }
             if (!focusFirstContentCard()) focusSelectedNavPill();
             return;
         }
         selectedClassId = id;
         selectedClassName = label;
         refreshNavSelection();
-        pendingFocusGrid = true;
+        pendingFocusGrid = focusContent;
         loadFirstPage(false);
     }
 
@@ -2957,9 +3112,23 @@ public class VodTabView extends FrameLayout {
             }
         }
         final TextView v = navPills.get(Math.min(target, navPills.size() - 1));
-        v.requestFocus();
+        boolean ok = requestFocusCompat(v);
         revealNavPill(v);
-        return true;
+        return ok;
+    }
+
+    /**
+     * 电视端焦点请求：普通 requestFocus 在窗口处于触摸模式（刚用鼠标 / 触屏点过）时会失败，
+     * 此时退回 requestFocusFromTouch，保证返回键层级（视频 → 栏目 → 搜索 → 退出提示）始终生效。
+     */
+    private static boolean requestFocusCompat(View v) {
+        if (v == null) return false;
+        if (v.requestFocus()) return true;
+        try {
+            return v.requestFocusFromTouch();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** Used by the activity / 设置 when focus has to return to the category pills. */
@@ -4933,6 +5102,23 @@ public class VodTabView extends FrameLayout {
         });
     }
 
+    /** 电视端层级：详情 / 播放器返回后焦点回到当前栏目的胶囊（视频 → 栏目）。 */
+    private static final int REQ_VOD_PLAYER = MainActivity.REQ_VOD_PLAYER;
+
+    /** 打开影视播放器；统一走 startActivityForResult，返回时宿主会通知本视图（回到栏目）。 */
+    private void launchVodPlayer(Intent i) {
+        Context c = getContext();
+        if (c instanceof Activity) {
+            try {
+                ((Activity) c).startActivityForResult(i, REQ_VOD_PLAYER);
+                return;
+            } catch (Throwable t) {
+                Log.w(TAG, "vod player startActivityForResult failed", t);
+            }
+        }
+        c.startActivity(i);
+    }
+
     private void playEpisode(int epIndex) {
         if (detailItem == null || currentGroupIndex < 0 || currentGroupIndex >= detailItem.groups.size()) return;
         VodItem.PlayGroup g = detailItem.groups.get(currentGroupIndex);
@@ -4953,12 +5139,12 @@ public class VodTabView extends FrameLayout {
         i.putExtra(VodPlayerActivity.EXTRA_SOURCE_KEY, detailSourceObj == null ? "" : detailSourceObj.key);
         i.putExtra(VodPlayerActivity.EXTRA_SOURCE_NAME, detailSourceObj == null ? "" : detailSourceObj.name);
         i.putExtra(VodPlayerActivity.EXTRA_PIC, detailItem.pic == null ? "" : detailItem.pic);
-        getContext().startActivity(i);
+        launchVodPlayer(i);
     }
 
     // ================================================================ 详情页 · 下载视频
 
-    /** 刷新详情页「下载全集 / 下载本片」按钮文案：按当前线路已下载 / 正在下载 / 失败的集数显示。 */
+    /** 刷新详情页下载按钮文案：按当前线路已下载 / 正在下载 / 失败的集数显示；多集时按钮进入选集弹窗。 */
     private void refreshDetailDlButton() {
         if (dlBtn == null) return;
         VodItem it = detailItem;
@@ -4979,22 +5165,156 @@ public class VodTabView extends FrameLayout {
             else if (t.state == VodDownloadManager.ST_RUNNING || t.state == VodDownloadManager.ST_QUEUED) active++;
             else if (t.state == VodDownloadManager.ST_FAILED) failed++;
         }
+        int left = Math.max(0, total - done - active);
         dlBtn.setVisibility(View.VISIBLE);
-        if (done >= total) {
-            dlBtn.setText(total > 1 ? "已下载全集" : "已下载");
+        if (total == 1) {
+            dlBtn.setText(done >= 1 ? "已下载" : (active > 0 ? "下载中…" : (failed > 0 ? "↓ 重试下载" : "↓ 下载本片")));
+        } else if (done >= total) {
+            dlBtn.setText("已下载全集");
+        } else if (left == 0 && active > 0) {
+            dlBtn.setText("下载中 " + active + " 集…");
         } else if (done > 0 || active > 0) {
-            // 已下载 done 集 + 下载中 active 集：提示剩余可下载集数
-            int left = Math.max(0, total - done - active);
-            dlBtn.setText(left > 0 ? "↓ 下载剩余 " + left + " 集" : (active > 0 ? "下载中 " + active + " 集…" : "↓ 下载全集"));
+            dlBtn.setText("↓ 选集下载（剩 " + left + " 集）");
         } else if (failed > 0) {
-            dlBtn.setText("↓ 重试下载 " + failed + " 集");
+            dlBtn.setText("↓ 选集下载（" + failed + " 集失败）");
         } else {
-            dlBtn.setText(total > 1 ? "↓ 下载全集" : "↓ 下载本片");
+            dlBtn.setText("↓ 选集下载");
         }
     }
 
-    /** 详情页下载按钮：确认后把当前线路的全部剧集加入离线下载队列（已下载 / 正在下载的自动跳过）。 */
-    private void confirmDownloadGroup() {
+    /** Android 10 及以下申请存储权限的结果（由 MainActivity 转发）。 */
+    public void onStoragePermissionResult(int requestCode) {
+        if (requestCode != DownloadStorage.REQ_STORAGE_PERM) return;
+        if (awaitingStorageGrant) handleStorageReturn();
+    }
+
+    /** 从系统授权页 / 权限弹窗返回：已授权则继续刚才的选集 / 下载动作。 */
+    private void handleStorageReturn() {
+        awaitingStorageGrant = false;
+        Context c = getContext();
+        File dir = DownloadStorage.currentDir(c);
+        Runnable act = pendingStorageAction;
+        pendingStorageAction = null;
+        if (DownloadStorage.hasWriteAccess(c, dir)) {
+            if (detailVisible && !downloadsMode) refreshDetailDlButton();
+            if (act != null) main.post(act);
+        } else {
+            if (act != null) Ui.toast(c, "尚未授予「所有文件访问权限」，未开始下载（可在 设置 → 离线下载 检查下载目录）");
+            if (detailVisible && !downloadsMode) refreshDetailDlButton();
+        }
+    }
+
+    /** 确认拥有写入当前下载目录的权限后执行 action；未授权时先弹窗引导去授权，返回后自动继续。 */
+    private void runWithDownloadStorage(final Runnable action) {
+        if (action == null) return;
+        final Context c = getContext();
+        final File dir = DownloadStorage.currentDir(c);
+        if (DownloadStorage.hasWriteAccess(c, dir)) {
+            action.run();
+            return;
+        }
+        pendingStorageAction = action;
+        String path = DownloadStorage.displayPath(c, dir);
+        AppDialog.message(c, "需要文件访问权限",
+                "离线视频将保存到：\n" + path
+                        + "\n\n保存到手机公共目录 / U盘 需要授予「所有文件访问权限」。授权后返回应用会自动继续；\n也可以先在「设置 → 离线下载」中检查下载目录（如 U盘 是否已插入）。",
+                "去授权", new Runnable() {
+                    @Override
+                    public void run() {
+                        awaitingStorageGrant = true;
+                        DownloadStorage.requestAccess(DownloadStorage.findActivity(getContext()));
+                    }
+                });
+    }
+
+    /** 详情页下载按钮：先确认存储权限，再打开选集弹窗（单集直接确认）→ 确认框 → 入队。 */
+    private void onDetailDownloadClick() {
+        if (detailItem == null || currentGroupIndex < 0 || currentGroupIndex >= detailItem.groups.size() || epItems.isEmpty()) {
+            Ui.toast(getContext(), "暂无可下载的剧集");
+            return;
+        }
+        runWithDownloadStorage(new Runnable() {
+            @Override
+            public void run() {
+                if (!detailVisible || detailItem == null || epItems.isEmpty()) return;
+                if (epItems.size() <= 1) {
+                    confirmDownloadSelected(new boolean[]{true});
+                } else {
+                    showDownloadPicker();
+                }
+            }
+        });
+    }
+
+    /** 多集影视：弹出选集弹窗，默认勾选全部可下载剧集，可逐集取消 / 全选 / 清空。 */
+    private void showDownloadPicker() {
+        final VodItem it = detailItem;
+        final int groupIdx = currentGroupIndex;
+        if (it == null || groupIdx < 0 || groupIdx >= it.groups.size() || epItems.isEmpty()) return;
+        final VodItem.PlayGroup g = it.groups.get(groupIdx);
+        final String sk = detailSourceObj == null ? "" : detailSourceObj.key;
+        final String from = g.from == null ? "" : g.from;
+        final String vid = it.vodId == null ? "" : it.vodId;
+        final VodDownloadManager mgr = VodDownloadManager.get(getContext());
+        final int total = epItems.size();
+        String[] labels = new String[total];
+        String[] states = new String[total];
+        int[] status = new int[total];
+        int done = 0, active = 0, failed = 0, valid = 0;
+        for (int i = 0; i < total; i++) {
+            VodItem.Episode ep = epItems.get(i);
+            String nm = ep == null || ep.name == null ? "" : ep.name.trim();
+            labels[i] = nm.isEmpty() ? "第 " + (i + 1) + " 集" : nm;
+            String url = ep == null || ep.url == null ? "" : ep.url.trim();
+            VodDownloadManager.Task t = mgr.findTask(vid, sk, from, i);
+            if (url.isEmpty()) {
+                status[i] = AppDialog.EP_INVALID;
+                states[i] = "地址无效";
+            } else if (t != null && t.state == VodDownloadManager.ST_DONE && t.fileExists()) {
+                status[i] = AppDialog.EP_DONE;
+                states[i] = "已下载";
+                done++;
+            } else if (t != null && (t.state == VodDownloadManager.ST_RUNNING || t.state == VodDownloadManager.ST_QUEUED)) {
+                status[i] = AppDialog.EP_ACTIVE;
+                states[i] = "下载中";
+                active++;
+            } else if (t != null && t.state == VodDownloadManager.ST_FAILED) {
+                status[i] = AppDialog.EP_FAILED;
+                states[i] = "下载失败";
+                failed++;
+                valid++;
+            } else {
+                status[i] = AppDialog.EP_READY;
+                states[i] = "";
+                valid++;
+            }
+        }
+        if (valid == 0) {
+            if (done > 0 && done >= total) Ui.toast(getContext(), "本线路 " + done + " 集已全部下载，可在「下载」栏目离线播放");
+            else Ui.toast(getContext(), "当前线路没有可下载的剧集（已下载或正在下载中）");
+            return;
+        }
+        String lineName = from.isEmpty() ? "默认线路" : from;
+        StringBuilder sub = new StringBuilder();
+        sub.append("《").append(it.name == null ? "" : it.name).append("》· ").append(lineName)
+                .append(" · 共 ").append(total).append(" 集");
+        if (done > 0) sub.append(" · 已下载 ").append(done).append(" 集");
+        if (active > 0) sub.append(" · 下载中 ").append(active).append(" 集");
+        if (failed > 0) sub.append(" · 失败 ").append(failed).append(" 集");
+        sub.append("\n勾选要下载的剧集（默认已勾选全部可下载剧集），点按可取消 / 重新勾选。");
+        AppDialog.episodePicker(getContext(), "选集下载", sub.toString(), labels, states, status,
+                new AppDialog.OnEpisodes() {
+                    @Override
+                    public void onEpisodes(boolean[] selected) {
+                        if (detailItem != it || currentGroupIndex != groupIdx) return;
+                        if (epItems.size() != selected.length) return;
+                        confirmDownloadSelected(selected);
+                    }
+                });
+    }
+
+    /** 确认弹窗后把选中的剧集加入离线下载队列（已下载 / 正在下载的同地址任务自动跳过）。 */
+    private void confirmDownloadSelected(final boolean[] selected) {
         final VodItem it = detailItem;
         if (it == null || currentGroupIndex < 0 || currentGroupIndex >= it.groups.size() || epItems.isEmpty()) {
             Ui.toast(getContext(), "暂无可下载的剧集");
@@ -5003,11 +5323,17 @@ public class VodTabView extends FrameLayout {
         final VodItem.PlayGroup g = it.groups.get(currentGroupIndex);
         final VodDownloadManager mgr = VodDownloadManager.get(getContext());
         final List<VodDownloadManager.Request> reqs = new ArrayList<>();
-        int done = 0, active = 0;
+        int done = 0, active = 0, invalid = 0;
+        int chosen = 0;
         for (int i = 0; i < epItems.size(); i++) {
+            if (selected == null || i >= selected.length || !selected[i]) continue;
             VodItem.Episode ep = epItems.get(i);
-            String url = ep.url == null ? "" : ep.url.trim();
-            if (url.isEmpty()) continue;
+            String url = ep == null || ep.url == null ? "" : ep.url.trim();
+            if (url.isEmpty()) {
+                invalid++;
+                continue;
+            }
+            chosen++;
             VodDownloadManager.Request r = new VodDownloadManager.Request();
             r.vodId = it.vodId == null ? "" : it.vodId;
             r.title = it.name == null ? "" : it.name;
@@ -5036,41 +5362,57 @@ public class VodTabView extends FrameLayout {
         }
         String lineName = g.from == null || g.from.isEmpty() ? "默认线路" : g.from;
         if (reqs.isEmpty()) {
-            if (done > 0) Ui.toast(getContext(), "本线路 " + done + " 集已全部下载，可在「下载」栏目离线播放");
-            else if (active > 0) Ui.toast(getContext(), "本线路 " + active + " 集正在下载中，可在「下载」栏目查看进度");
+            if (done > 0) Ui.toast(getContext(), "所选 " + done + " 集已全部下载，可在「下载」栏目离线播放");
+            else if (active > 0) Ui.toast(getContext(), "所选 " + active + " 集正在下载中，可在「下载」栏目查看进度");
             else Ui.toast(getContext(), "暂无可下载的剧集");
             return;
         }
+        final int totalChosen = chosen;
+        String dirText = DownloadStorage.displayPath(getContext(), DownloadStorage.currentDir(getContext()));
         StringBuilder msg = new StringBuilder();
         msg.append("将下载《").append(it.name).append("》「").append(lineName).append("」的 ")
-                .append(reqs.size()).append(" 集视频到本机，下载完成后断网也能离线播放。");
+                .append(reqs.size()).append(" 集视频");
+        if (totalChosen > reqs.size()) msg.append("（已选 ").append(totalChosen).append(" 集，其余已下载 / 正在下载）");
+        msg.append("\n保存到：").append(dirText).append("\n下载完成后断网也能离线播放。");
+        if (invalid > 0) msg.append("\n· 已选剧集中有 ").append(invalid).append(" 集地址无效，将自动跳过");
         if (done > 0) msg.append("\n· 已下载的 ").append(done).append(" 集将自动跳过");
         if (active > 0) msg.append("\n· 正在下载的 ").append(active).append(" 集保持原有任务");
         msg.append("\n\n下载期间可在「下载」栏目查看进度、取消或播放。");
         AppDialog.message(getContext(), "下载视频", msg.toString(), "开始下载", new Runnable() {
             @Override
             public void run() {
-                int queued = 0, skippedDone = 0, skippedActive = 0, invalid = 0;
-                for (VodDownloadManager.Request r : reqs) {
-                    int res = mgr.add(r);
-                    if (res == VodDownloadManager.ADD_QUEUED) queued++;
-                    else if (res == VodDownloadManager.ADD_ALREADY_DONE) skippedDone++;
-                    else if (res == VodDownloadManager.ADD_ALREADY_ACTIVE) skippedActive++;
-                    else invalid++;
-                }
-                StringBuilder sb = new StringBuilder();
-                if (queued > 0) sb.append("已加入下载队列 ").append(queued).append(" 集");
-                if (skippedDone > 0) sb.append(sb.length() > 0 ? "，" : "").append(skippedDone).append(" 集已下载");
-                if (skippedActive > 0) sb.append(sb.length() > 0 ? "，" : "").append(skippedActive).append(" 集正在下载");
-                if (invalid > 0) sb.append(sb.length() > 0 ? "，" : "").append(invalid).append(" 集地址无效");
-                if (sb.length() == 0) sb.append("没有可下载的剧集");
-                sb.append("，可在「下载」栏目查看");
-                Ui.toast(getContext(), sb.toString());
-                Log.w(TAG, "vod download enqueue " + it.name + " from=" + g.from + " queued=" + queued
-                        + " done=" + skippedDone + " active=" + skippedActive + " invalid=" + invalid);
-                refreshDetailDlButton();
+                runWithDownloadStorage(new Runnable() {
+                    @Override
+                    public void run() {
+                        enqueueDownloadRequests(mgr, reqs, it, g);
+                    }
+                });
             }
         });
+    }
+
+    private void enqueueDownloadRequests(VodDownloadManager mgr, List<VodDownloadManager.Request> reqs,
+                                         VodItem it, VodItem.PlayGroup g) {
+        int queued = 0, skippedDone = 0, skippedActive = 0, invalid = 0;
+        for (VodDownloadManager.Request r : reqs) {
+            int res = mgr.add(r);
+            if (res == VodDownloadManager.ADD_QUEUED) queued++;
+            else if (res == VodDownloadManager.ADD_ALREADY_DONE) skippedDone++;
+            else if (res == VodDownloadManager.ADD_ALREADY_ACTIVE) skippedActive++;
+            else invalid++;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (queued > 0) sb.append("已加入下载队列 ").append(queued).append(" 集");
+        if (skippedDone > 0) sb.append(sb.length() > 0 ? "，" : "").append(skippedDone).append(" 集已下载");
+        if (skippedActive > 0) sb.append(sb.length() > 0 ? "，" : "").append(skippedActive).append(" 集正在下载");
+        if (invalid > 0) sb.append(sb.length() > 0 ? "，" : "").append(invalid).append(" 集地址无效");
+        if (sb.length() == 0) sb.append("没有可下载的剧集");
+        sb.append("，可在「下载」栏目查看");
+        Ui.toast(getContext(), sb.toString());
+        Log.w(TAG, "vod download enqueue " + it.name + " from=" + g.from + " queued=" + queued
+                + " done=" + skippedDone + " active=" + skippedActive + " invalid=" + invalid);
+        refreshDetailDlButton();
+        if (downloadsMode) refreshDownloads(true);
     }
 
     private void openHistory(VodRepository.HistoryEntry h) {
@@ -5090,7 +5432,7 @@ public class VodTabView extends FrameLayout {
         i.putExtra(VodPlayerActivity.EXTRA_SOURCE_NAME, h.sourceName == null ? "" : h.sourceName);
         i.putExtra(VodPlayerActivity.EXTRA_PIC, h.pic == null ? "" : h.pic);
         Log.w(TAG, "vod continue open " + h.name + " ep=" + (idx + 1) + "/" + urls.size() + " src=" + h.sourceKey);
-        getContext().startActivity(i);
+        launchVodPlayer(i);
     }
 
     // ================================================================ key routing
@@ -5136,7 +5478,8 @@ public class VodTabView extends FrameLayout {
                         return true;
                     }
                     if (isDescendant(navRow, f)) {
-                        sourceChip.requestFocus();
+                        // 栏目 → ↑ → 搜索（层级：搜索 → 栏目 → 内容）；当前源由搜索按 ← 到达
+                        searchChip.requestFocus();
                         return true;
                     }
                     if (isDescendant(stateBtnRow, f)) {

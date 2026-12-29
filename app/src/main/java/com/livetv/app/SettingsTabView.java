@@ -5,9 +5,12 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -22,8 +25,15 @@ import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
 /** 设置 tab: working playback options, source refresh, restore defaults and about. */
 public class SettingsTabView extends ScrollView {
+
+    /** 自定义下载目录：系统文件夹选择器（ACTION_OPEN_DOCUMENT_TREE）的请求码。 */
+    public static final int REQ_DOWNLOAD_DIR = 0x5756;
 
     public interface Listener {
         /** rebuildPlayer=false → aspect only; true → decoder/buffer/reset changed and preview should restart. */
@@ -59,7 +69,12 @@ public class SettingsTabView extends ScrollView {
     private SettingRow vodInfoRow;
     private SettingRow vodRefreshRow;
     private SettingRow updateRow;
+    private SettingRow dlDirRow;
+    /** 电视端「直播模式」（仅电视端布局创建）。 */
+    private SettingRow liveModeRow;
     private SettingRow firstRow;
+    /** 已拉起「所有文件访问权限」设置页，等返回应用后提示授权结果。 */
+    private boolean awaitingStorageGrant = false;
     private AppUpdater updater;
     /** 更新内容对话框是否正在展示（避免自动弹窗与手动点击重复弹出）。 */
     private boolean updateDialogVisible = false;
@@ -219,9 +234,34 @@ public class SettingsTabView extends ScrollView {
             }
         });
 
+        // ---------------- 电视直播（仅电视端显示）
+        if (!Ui.isCompact(c)) {
+            LinearLayout tvCard = addSection(root, "电视直播");
+            liveModeRow = addRow(tvCard, IconView.TV, "直播模式",
+                    "开机自动进入直播界面，打开应用也默认进入「直播」· OK 选择（Android 10+ 需在系统设置中允许「显示在其他应用上层」，电视盒子如有限制请同时允许自启动）");
+            liveModeRow.setOnClick(new Runnable() {
+                @Override
+                public void run() {
+                    showLiveModePicker();
+                }
+            });
+            liveModeRow.setOnLeft(new Runnable() {
+                @Override
+                public void run() {
+                    toggleLiveMode();
+                }
+            });
+            liveModeRow.setOnRight(new Runnable() {
+                @Override
+                public void run() {
+                    toggleLiveMode();
+                }
+            });
+        }
+
         // ---------------- 直播源
         LinearLayout sourceCard = addSection(root, "直播源");
-        infoRow = addInfoRow(sourceCard, IconView.LIVE_SOURCE, "当前直播源", "内置验证源 · 版本 1.0.0");
+        infoRow = addInfoRow(sourceCard, IconView.LIVE_SOURCE, "当前直播源", "内置验证源 · 版本 " + repo.version());
         refreshRow = addRow(sourceCard, IconView.REFRESH, "刷新直播源", "重新载入内置频道与已验证线路");
         refreshRow.setValue("重新载入", false);
         refreshRow.setOnClick(new Runnable() {
@@ -243,6 +283,17 @@ public class SettingsTabView extends ScrollView {
             }
         });
 
+        // ---------------- 离线下载
+        LinearLayout downloadCard = addSection(root, "离线下载");
+        dlDirRow = addRow(downloadCard, IconView.UPDATE, "下载目录",
+                "离线视频保存位置 · 默认手机 Download 目录（Download/云视TV），按 OK 修改");
+        dlDirRow.setOnClick(new Runnable() {
+            @Override
+            public void run() {
+                showDownloadDirPicker();
+            }
+        });
+
         // ---------------- 软件更新（GitHub Releases，发布仓库固定为 Lin-1307/LiveTV）
         LinearLayout updateCard = addSection(root, "软件更新");
         updateRow = addRow(updateCard, IconView.UPDATE, "检查更新",
@@ -256,7 +307,7 @@ public class SettingsTabView extends ScrollView {
 
         // ---------------- 其他
         LinearLayout otherCard = addSection(root, "其他");
-        resetRow = addRow(otherCard, IconView.RESET, "恢复默认设置", "还原画面、解码、缓冲、线路切换与应用主题设置");
+        resetRow = addRow(otherCard, IconView.RESET, "恢复默认设置", "还原画面、解码、缓冲、线路切换、应用主题、下载目录与直播模式设置");
         resetRow.setValue("还原", false);
         resetRow.setOnClick(new Runnable() {
             @Override
@@ -468,6 +519,62 @@ public class SettingsTabView extends ScrollView {
         refreshRows();
     }
 
+    /** 电视端「直播模式」：OK 弹出 开启 / 关闭 单选，← → 直接切换。 */
+    private void showLiveModePicker() {
+        final String[] labels = {"开启", "关闭"};
+        int checked = prefs.getLiveMode() ? 0 : 1;
+        AppDialog.singleChoice(getContext(), "直播模式", labels, checked, new AppDialog.OnChoice() {
+            @Override
+            public void onChoice(int which) {
+                boolean on = which == 0;
+                if (on == prefs.getLiveMode()) {
+                    // 已开启时再次选择「开启」：补授 Android 10+ 的后台弹出界面权限
+                    if (on) ensureOverlayForLiveMode();
+                    return;
+                }
+                prefs.setLiveMode(on);
+                refreshRows();
+                Ui.toast(getContext(), on ? "已开启直播模式：开机后将自动进入直播界面" : "已关闭直播模式");
+                if (on) ensureOverlayForLiveMode();
+            }
+        });
+    }
+
+    private void toggleLiveMode() {
+        prefs.setLiveMode(!prefs.getLiveMode());
+        refreshRows();
+        Ui.toast(getContext(), prefs.getLiveMode() ? "已开启直播模式：开机后将自动进入直播界面" : "已关闭直播模式");
+        if (prefs.getLiveMode()) ensureOverlayForLiveMode();
+    }
+
+    /**
+     * Android 10+ 限制后台启动界面：开机广播里拉起直播界面需要「显示在其他应用上层（悬浮窗）」权限。
+     * 开启直播模式时若尚未授权，直接引导到系统授权页；老系统（Android 9 及以下）或已授权则无需处理。
+     */
+    private void ensureOverlayForLiveMode() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        final Context c = getContext();
+        try {
+            if (Settings.canDrawOverlays(c)) return;
+        } catch (Throwable ignored) {
+            return;
+        }
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + c.getPackageName()));
+            Activity a = DownloadStorage.findActivity(c);
+            if (a != null) {
+                a.startActivity(i);
+            } else {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(i);
+            }
+            Ui.toast(c, "请允许「显示在其他应用上层」，开机后才能自动进入直播界面");
+        } catch (Throwable t) {
+            Ui.toast(c, "请在系统设置中允许云视TV「显示在其他应用上层 / 自启动」，开机后才能自动进入直播界面");
+        }
+    }
+
     /** 点击 / OK：弹出应用主题单选题（跟随系统 / 深色 / 浅色 / 2027新年），切换后整个应用立即换肤；← → 仍可快速切换。 */
     private void showThemePicker() {
         final String[] labels = PlaybackPrefs.THEME_LABELS;
@@ -490,6 +597,162 @@ public class SettingsTabView extends ScrollView {
         refreshRows();
         Ui.toast(getContext(), "应用主题：" + PlaybackPrefs.THEME_LABELS[v]);
         listener.onThemeChanged();
+    }
+
+    // ------------------------------------------------------------------ 下载目录
+
+    /**
+     * 点击「下载目录」：手机 / 内部存储 Download 目录（默认）、自动检测到的 U盘 / 存储卡
+     * （保存在 <U盘根目录>/云视TV）、自定义目录（系统文件夹选择器）。
+     */
+    private void showDownloadDirPicker() {
+        final Context c = getContext();
+        final List<DownloadStorage.Volume> vols = DownloadStorage.removableVolumes(c);
+        List<String> items = new ArrayList<>();
+        items.add("手机 / 内部存储 Download（默认）");
+        for (DownloadStorage.Volume v : vols) {
+            StringBuilder sb = new StringBuilder();
+            sb.append(v.label);
+            if (!v.mounted) {
+                sb.append("（未连接）");
+            } else {
+                sb.append(" · 保存到 ").append(DownloadStorage.DEFAULT_SUBDIR);
+                long free = DownloadStorage.freeBytes(v.root);
+                if (free > 0) sb.append("（剩 ").append(DownloadStorage.formatSize(free)).append("）");
+            }
+            items.add(sb.toString());
+        }
+        items.add("自定义目录…");
+        final String[] labels = items.toArray(new String[0]);
+        final int customIdx = labels.length - 1;
+        int checked = 0;
+        if (prefs.getDownloadDirMode() == PlaybackPrefs.DOWNLOAD_DIR_CUSTOM) {
+            checked = customIdx;
+            String custom = prefs.getCustomDownloadDir();
+            if (custom != null && !custom.trim().isEmpty()) {
+                for (int i = 0; i < vols.size(); i++) {
+                    if (DownloadStorage.sameDir(vols.get(i).dir, custom)) {
+                        checked = 1 + i;
+                        break;
+                    }
+                }
+            }
+        }
+        AppDialog.singleChoice(c, "下载目录", labels, checked, new AppDialog.OnChoice() {
+            @Override
+            public void onChoice(int which) {
+                if (which < 0 || which >= labels.length) return;
+                if (which == 0) {
+                    prefs.setDownloadDirMode(PlaybackPrefs.DOWNLOAD_DIR_PUBLIC);
+                    refreshRows();
+                    File dir = DownloadStorage.currentDir(c);
+                    Ui.toast(c, "下载目录：" + DownloadStorage.displayPath(c, dir));
+                    ensureDownloadDirAccess();
+                } else if (which == customIdx) {
+                    pickCustomDownloadDir();
+                } else {
+                    DownloadStorage.Volume v = vols.get(which - 1);
+                    if (!v.mounted) {
+                        Ui.toast(c, "该存储当前未连接，请插入 U盘 / 存储卡后再试");
+                        return;
+                    }
+                    // U盘 / 存储卡：固定保存在 <卷根目录>/云视TV，按自定义目录记录（拔出后自动回退到默认目录）
+                    prefs.setCustomDownloadDir(v.dir.getAbsolutePath());
+                    prefs.setDownloadDirMode(PlaybackPrefs.DOWNLOAD_DIR_CUSTOM);
+                    refreshRows();
+                    Ui.toast(c, "下载目录：" + DownloadStorage.displayPath(c, v.dir));
+                    ensureDownloadDirAccess();
+                }
+            }
+        });
+    }
+
+    private void pickCustomDownloadDir() {
+        final Activity a = DownloadStorage.findActivity(getContext());
+        if (a == null) {
+            Ui.toast(getContext(), "无法打开文件夹选择器");
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            a.startActivityForResult(i, REQ_DOWNLOAD_DIR);
+        } catch (Throwable t) {
+            Ui.toast(getContext(), "无法打开文件夹选择器，请确认设备支持文件管理");
+        }
+    }
+
+    /** MainActivity 转发：系统文件夹选择器返回。 */
+    public void onDownloadDirActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != REQ_DOWNLOAD_DIR) return;
+        if (resultCode != Activity.RESULT_OK || data == null) return;
+        final Context c = getContext();
+        Uri tree = data.getData();
+        String path = DownloadStorage.treeUriToPath(tree);
+        if (path == null) {
+            Ui.toast(c, "请选择本机存储中的文件夹（如 内部存储 / Download）");
+            return;
+        }
+        final File dir = new File(path);
+        prefs.setCustomDownloadDir(dir.getAbsolutePath());
+        prefs.setDownloadDirMode(PlaybackPrefs.DOWNLOAD_DIR_CUSTOM);
+        refreshRows();
+        if (!DownloadStorage.hasWriteAccess(c, dir)) {
+            ensureDownloadDirAccess();
+        } else if (!DownloadStorage.ensureWritable(dir)) {
+            Ui.toast(c, "该文件夹无法写入，请换一个文件夹或检查存储状态");
+        } else {
+            Ui.toast(c, "下载目录已设为：" + DownloadStorage.displayPath(c, dir));
+        }
+    }
+
+    /** 当前下载目录需要存储授权但还没授权时，引导去系统设置授权。 */
+    private void ensureDownloadDirAccess() {
+        final Context c = getContext();
+        final File dir = DownloadStorage.currentDir(c);
+        if (DownloadStorage.hasWriteAccess(c, dir)) return;
+        AppDialog.message(c, "需要文件访问权限",
+                "保存到：\n" + DownloadStorage.displayPath(c, dir)
+                        + "\n\n需要授予「所有文件访问权限」，才能把离线视频写入手机公共目录 / U盘。\n授权后返回应用即可生效；也可以改选无需授权的其他位置。",
+                "去授权", new Runnable() {
+                    @Override
+                    public void run() {
+                        awaitingStorageGrant = true;
+                        DownloadStorage.requestAccess(DownloadStorage.findActivity(getContext()));
+                    }
+                });
+    }
+
+    /** MainActivity.onResume 调用：从系统授权页返回后刷新状态并提示。 */
+    public void onHostResumed() {
+        if (!awaitingStorageGrant) return;
+        awaitingStorageGrant = false;
+        afterStorageReturn();
+    }
+
+    /** MainActivity 转发 Android 10 及以下存储权限申请结果。 */
+    public void onStoragePermissionResult(int requestCode) {
+        if (requestCode != DownloadStorage.REQ_STORAGE_PERM) return;
+        if (!awaitingStorageGrant) return;
+        awaitingStorageGrant = false;
+        afterStorageReturn();
+    }
+
+    private void afterStorageReturn() {
+        Context c = getContext();
+        if (c == null) return;
+        File dir = DownloadStorage.currentDir(c);
+        boolean ok = DownloadStorage.hasWriteAccess(c, dir);
+        refreshRows();
+        if (!ok) {
+            Ui.toast(c, "尚未获得「所有文件访问权限」，无法保存到公共目录");
+        } else if (!DownloadStorage.ensureWritable(dir)) {
+            Ui.toast(c, "已获得访问权限，但该目录无法写入（U盘可能已满、写保护或已拔出），请检查下载目录设置");
+        } else {
+            Ui.toast(c, "已获得文件访问权限，可以下载到该目录");
+        }
     }
 
     private void doRefreshSource() {
@@ -522,7 +785,19 @@ public class SettingsTabView extends ScrollView {
         bufferRow.setValue(PlaybackPrefs.BUFFER_LABELS[prefs.getBuffer()], true);
         failoverRow.setValue(prefs.isAutoFailover() ? "已开启" : "已关闭", prefs.isAutoFailover());
         themeRow.setValue(PlaybackPrefs.THEME_LABELS[prefs.getThemeMode()], prefs.getThemeMode() != PlaybackPrefs.THEME_DARK);
+        if (liveModeRow != null) {
+            liveModeRow.setValue(prefs.getLiveMode() ? "已开启" : "已关闭", prefs.getLiveMode());
+        }
+        if (dlDirRow != null) {
+            Context c = getContext();
+            File dir = DownloadStorage.currentDir(c);
+            boolean writable = DownloadStorage.hasWriteAccess(c, dir);
+            dlDirRow.setValue(DownloadStorage.modeName(c), writable);
+            dlDirRow.setSub("保存到：" + DownloadStorage.displayPath(c, dir)
+                    + (writable ? "" : "（未授权，下载前需授予文件访问权限）") + " · 按 OK 修改");
+        }
         infoRow.setValue(repo.size() + " 个频道 · " + repo.totalLines() + " 条线路 · 更新 " + repo.updated(), false);
+        infoRow.setSub("内置验证源 · 版本 " + repo.version());
         if (vodInfoRow != null) vodInfoRow.setValue(
                 vodRepo.sources().size() + " 个采集源 · 内置 " + vodRepo.builtinCount() + " · 更新 " + vodRepo.updated(), false);
         if (vodRefreshRow != null) vodRefreshRow.setValue(vodRepo.isRefreshing() ? "刷新中…" : "刷新", vodRepo.isRefreshing());

@@ -53,12 +53,6 @@ public class LiveTabView extends LinearLayout {
     private TextView placeholderTitle;
     private TextView placeholderSub;
     private ProgressBar progress;
-    private TextView infoIcon;
-    private TextView infoName;
-    private TextView infoStatus;
-    private TextView infoTime;
-    private LinearLayout infoBar;
-    private TextView fullscreenBtn;
 
     // guide
     private LinearLayout guideRow;
@@ -185,10 +179,6 @@ public class LiveTabView extends LinearLayout {
             hgap.setLayoutParams(new LayoutParams(1, Ui.dp(c, 10)));
             listPanel.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
             listPanel.setPadding(Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 8));
-            // 手机竖屏信息栏窄：隐藏节目时间段，只留频道名 / 状态 / 全屏按钮
-            infoTime.setVisibility(GONE);
-            infoBar.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
-            infoBar.setMinimumHeight(Ui.dp(c, 60));
         } else if (compact) {
             setOrientation(HORIZONTAL);
             setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 6));
@@ -197,9 +187,6 @@ public class LiveTabView extends LinearLayout {
             hgap.setLayoutParams(new LayoutParams(Ui.dp(c, 12), 1));
             listPanel.setLayoutParams(new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
             listPanel.setPadding(Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 8));
-            infoTime.setVisibility(GONE);
-            infoBar.setPadding(Ui.dp(c, 14), Ui.dp(c, 9), Ui.dp(c, 14), Ui.dp(c, 9));
-            infoBar.setMinimumHeight(Ui.dp(c, 62));
         } else {
             setOrientation(HORIZONTAL);
             setPadding(Ui.dp(c, 28), Ui.dp(c, 18), Ui.dp(c, 28), Ui.dp(c, 8));
@@ -208,10 +195,6 @@ public class LiveTabView extends LinearLayout {
             hgap.setLayoutParams(new LayoutParams(Ui.dp(c, 24), 1));
             listPanel.setLayoutParams(new LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
             listPanel.setPadding(Ui.dp(c, 12), Ui.dp(c, 18), Ui.dp(c, 12), Ui.dp(c, 10));
-            // 电视 / 大屏：信息栏较宽，节目时间段与全屏按钮并排显示
-            infoTime.setVisibility(VISIBLE);
-            infoBar.setPadding(Ui.dp(c, 18), Ui.dp(c, 10), Ui.dp(c, 18), Ui.dp(c, 10));
-            infoBar.setMinimumHeight(Ui.dp(c, 68));
         }
     }
 
@@ -240,15 +223,10 @@ public class LiveTabView extends LinearLayout {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
         parent.addView(previewCard, lp);
 
-        LinearLayout inner = new LinearLayout(c);
-        inner.setOrientation(VERTICAL);
-        previewCard.addView(inner, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-
-        // --- video region
+        // --- video region：预览画面占满整张卡片（下方不再显示信息栏 / 全屏按钮，按 OK 或点按画面即进入全屏）
         FrameLayout videoBox = new FrameLayout(c);
         videoBox.setBackgroundColor(0xFF000000);
-        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f);
-        inner.addView(videoBox, vblp);
+        previewCard.addView(videoBox, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         playerView = new PlayerView(c);
         playerView.setLayoutParams(new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -311,78 +289,8 @@ public class LiveTabView extends LinearLayout {
         pslp.topMargin = Ui.dp(c, 12);
         placeholder.addView(placeholderSub, pslp);
 
-        // 不在视频画面上叠加任何角标 / 文字：频道自带的台标、字幕完整露出，直播状态写在下方信息栏。
-        // --- info bar
-        infoBar = new LinearLayout(c);
-        infoBar.setOrientation(HORIZONTAL);
-        infoBar.setGravity(Gravity.CENTER_VERTICAL);
-        infoBar.setBackgroundColor(Ui.PANEL);
-        infoBar.setPadding(Ui.dp(c, 18), Ui.dp(c, 10), Ui.dp(c, 18), Ui.dp(c, 10));
-        infoBar.setMinimumHeight(Ui.dp(c, 68));
-        inner.addView(infoBar, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-
-        infoIcon = new TextView(c);
-        infoIcon.setGravity(Gravity.CENTER);
-        infoIcon.setBackground(Ui.round(AppTheme.c(0xFF1E293B), 12, c));
-        infoIcon.setTextColor(AppTheme.c(0xFF8BB0E0));
-        infoIcon.setTypeface(Ui.font(c, 700));
-        Ui.textSize(infoIcon, 16f);
-        infoIcon.setIncludeFontPadding(false);
-        infoIcon.setSingleLine(true);
-        infoBar.addView(infoIcon, new LinearLayout.LayoutParams(Ui.dp(c, 42), Ui.dp(c, 42)));
-
-        LinearLayout textCol = new LinearLayout(c);
-        textCol.setOrientation(VERTICAL);
-        LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-        tclp.leftMargin = Ui.dp(c, 13);
-        infoBar.addView(textCol, tclp);
-
-        infoName = Ui.tv(c, "", 15.5f, AppTheme.ink(), 600);
-        textCol.addView(infoName, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-
-        infoStatus = Ui.tv(c, "", 12.5f, AppTheme.c(0xFF8B9EB5), 400);
-        LinearLayout.LayoutParams islp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        islp.topMargin = Ui.dp(c, 4);
-        textCol.addView(infoStatus, islp);
-
-        infoTime = new TextView(c);
-        infoTime.setTextColor(AppTheme.c(0xFFB0C1D6));
-        infoTime.setTypeface(Ui.font(c, 500));
-        Ui.textSize(infoTime, 13f);
-        infoTime.setIncludeFontPadding(false);
-        infoTime.setSingleLine(true);
-        infoTime.setGravity(Gravity.CENTER);
-        infoTime.setBackground(Ui.round(AppTheme.c(0xFF1E2530), 20, c));
-        infoTime.setPadding(Ui.dp(c, 15), Ui.dp(c, 7), Ui.dp(c, 15), Ui.dp(c, 7));
-        LinearLayout.LayoutParams itlp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        itlp.leftMargin = Ui.dp(c, 10);
-        infoBar.addView(infoTime, itlp);
-
-        // 全屏按钮：信息栏右侧的可见按钮，D-pad 可聚焦，触摸可直接点按；只有点它 / 点预览画面才进全屏。
-        fullscreenBtn = new TextView(c);
-        fullscreenBtn.setText("全屏");
-        fullscreenBtn.setGravity(Gravity.CENTER);
-        Ui.textSize(fullscreenBtn, 13f);
-        fullscreenBtn.setTypeface(Ui.font(c, 600));
-        fullscreenBtn.setIncludeFontPadding(false);
-        fullscreenBtn.setSingleLine(true);
-        fullscreenBtn.setTextColor(Ui.interactiveTextColor(AppTheme.c(0xFFE8EDF5), 0xFFFFFFFF));
-        fullscreenBtn.setBackground(Ui.chipBg(c));
-        fullscreenBtn.setPadding(Ui.dp(c, 18), Ui.dp(c, 10), Ui.dp(c, 18), Ui.dp(c, 10));
-        fullscreenBtn.setMinHeight(Ui.dp(c, 44));
-        fullscreenBtn.setMinWidth(Ui.dp(c, 72));
-        fullscreenBtn.setFocusable(true);
-        fullscreenBtn.setClickable(true);
-        fullscreenBtn.setFocusableInTouchMode(false);
-        fullscreenBtn.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openFullscreenFromCard();
-            }
-        });
-        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        fblp.leftMargin = Ui.dp(c, 10);
-        infoBar.addView(fullscreenBtn, fblp);
+        // 不在视频画面上叠加任何角标 / 文字：频道自带的台标、字幕完整露出；
+        // 下方信息栏与全屏按钮已去除，预览画面独占整张卡片，按 OK / 点按预览进入全屏。
     }
 
     /** Opens the fullscreen player for the channel currently playing in the left preview. */
@@ -571,7 +479,6 @@ public class LiveTabView extends LinearLayout {
     }
 
     private void refreshClockUi() {
-        infoTime.setText(ProgramGuide.blockLabel(System.currentTimeMillis()));
         refreshGuideTexts();
     }
 
@@ -579,9 +486,6 @@ public class LiveTabView extends LinearLayout {
 
     private void updateStaticUi(Channel ch) {
         if (ch == null) {
-            infoName.setText("暂无频道");
-            infoStatus.setText("直播源为空 · 请到设置中刷新直播源");
-            infoIcon.setText("TV");
             logoBig.setText("TV");
             placeholderTitle.setText("暂无可用频道");
             placeholderSub.setText("请到 设置 → 刷新直播源");
@@ -589,9 +493,6 @@ public class LiveTabView extends LinearLayout {
             return;
         }
         int len = ch.logo == null ? 0 : ch.logo.length();
-        Ui.textSize(infoIcon, len >= 4 ? 10.5f : (len == 3 ? 12.5f : 16f));
-        infoIcon.setText(ch.logo);
-        infoName.setText(ch.name);
         Ui.textSize(logoBig, len >= 4 ? 38f : (len == 3 ? 46f : 52f));
         logoBig.setText(ch.logo);
         placeholderTitle.setText(ch.name);
@@ -610,15 +511,10 @@ public class LiveTabView extends LinearLayout {
         progress.setVisibility(GONE);
         placeholderTitle.setText(ch.name);
         placeholderSub.setText(ch.desc + " · 即将开始播放");
-        infoStatus.setText("准备播放 · " + ch.desc);
-        infoTime.setText(ProgramGuide.blockLabel(System.currentTimeMillis()));
     }
 
     private void showLoadingUi(Channel ch, int line, int total, String why) {
         int len = ch.logo == null ? 0 : ch.logo.length();
-        Ui.textSize(infoIcon, len >= 4 ? 10.5f : (len == 3 ? 12.5f : 16f));
-        infoIcon.setText(ch.logo);
-        infoName.setText(ch.name);
         Ui.textSize(logoBig, len >= 4 ? 38f : (len == 3 ? 46f : 52f));
         logoBig.setText(ch.logo);
         placeholder.setVisibility(VISIBLE);
@@ -626,17 +522,11 @@ public class LiveTabView extends LinearLayout {
         placeholderTitle.setText(ch.name);
         String s = (why == null || why.isEmpty()) ? "正在连接直播线路…" : why;
         placeholderSub.setText(s);
-        int cur = Math.max(0, Math.min(total, line + 1));
-        String lineTxt = total > 0 ? "线路 " + cur + "/" + total : "";
-        infoStatus.setText("正在连接 · " + ch.desc + (lineTxt.isEmpty() ? "" : " · " + lineTxt));
     }
 
     private void showPlayingUi(Channel ch, int line, int total) {
         placeholder.setVisibility(GONE);
-        // 直播状态只写在下方信息栏，不在画面上叠任何文字，避免遮挡频道台标 / 字幕。
-        infoIcon.setText(ch.logo);
-        infoName.setText(ch.name);
-        infoStatus.setText("正在直播 · " + ch.desc + " · 线路 " + (line + 1) + "/" + Math.max(total, 1));
+        // 预览画面只显示视频本身，不叠加任何角标 / 文字，避免遮挡频道台标与字幕。
     }
 
     private void showErrorUi(Channel ch, String why) {
@@ -646,7 +536,6 @@ public class LiveTabView extends LinearLayout {
         placeholderTitle.setText("线路暂时不可用");
         String tail = "按 OK 重试" + (ch.urls.size() > 1 ? " · 自动尝试了 " + ch.urls.size() + " 条线路" : "");
         placeholderSub.setText(tail);
-        infoStatus.setText("线路不可用 · 按 OK 重试");
     }
 
     // ------------------------------------------------------------------ playback control
@@ -952,31 +841,14 @@ public class LiveTabView extends LinearLayout {
                 }
                 if (code == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
             }
-            // 全屏按钮（信息栏右侧）：↑ / ← 回预览画面，→ / ↓ 去频道列表
-            if (f == fullscreenBtn) {
-                if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    previewCard.requestFocus();
-                    return true;
-                }
-                if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    listFocusTarget();
-                    return true;
-                }
-            }
-            // 预览画面：↑ 到筛选按钮（再 ↑ 到顶部状态栏），↓ 到全屏按钮，→ 去频道列表
+            // 预览画面：↑ 到筛选按钮（再 ↑ 到顶部状态栏），↓ / → 去频道列表；OK / 点按进入全屏
             if (f == previewCard) {
                 if (code == KeyEvent.KEYCODE_DPAD_UP) {
                     if (filterBtn != null) filterBtn.requestFocus();
                     else if (onExitUp != null) onExitUp.run();
                     return true;
                 }
-                if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    if (fullscreenBtn != null && fullscreenBtn.getVisibility() == VISIBLE) {
-                        fullscreenBtn.requestFocus();
-                        return true;
-                    }
-                }
-                if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     listFocusTarget();
                     return true;
                 }

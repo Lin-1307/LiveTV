@@ -8,6 +8,7 @@ import android.graphics.Insets;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.DisplayCutout;
 import android.view.KeyEvent;
 import android.view.View;
@@ -28,6 +29,12 @@ import android.view.WindowManager;
 public class MainActivity extends Activity {
 
     private static final int REQ_PLAYER = 1001;
+    /** 影视点播播放器：返回后电视端焦点先回到栏目胶囊（视频 → 栏目）。 */
+    static final int REQ_VOD_PLAYER = 1002;
+    /** 电视端「再按一次退出程序」提示的有效时间（毫秒）。 */
+    private static final long EXIT_CONFIRM_MS = 2500L;
+    /** 首次按返回键后进入退出确认的截止时刻（uptimeMillis）；0 表示未处于确认状态。 */
+    private long exitArmedUntil = 0L;
     private static final String STATE_RETHEME_SETTINGS = "retheme_to_settings";
     /** 主题改变后重建界面：重建完成后回到设置页（原先正在设置页切换主题）。 */
     private boolean rethemeToSettings = false;
@@ -124,6 +131,7 @@ public class MainActivity extends Activity {
             vodTab.showSettingsMode();
         }
         handleOpenDownloadsIntent(getIntent());
+        handleLiveModeIntent(getIntent());
         vodTab.post(new Runnable() {
             @Override
             public void run() {
@@ -212,6 +220,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         vodTab.onHomeResumed();
+        if (settingsTab != null) settingsTab.onHostResumed();
         // 退到后台再回来时若仍停留在搜索结果对应的详情页，不抢弹搜索窗；详情 → 返回列表由 onReturnToSearch 恢复
         if (restoreSearchOnResume) {
             restoreSearchOnResume = false;
@@ -266,6 +275,16 @@ public class MainActivity extends Activity {
         setIntent(intent);
         handleUpdateIntent(intent);
         handleOpenDownloadsIntent(intent);
+        handleLiveModeIntent(intent);
+    }
+
+    /** 电视端「直播模式」开机自启：收到 BootReceiver 的标记后直接进入「直播」界面。 */
+    private void handleLiveModeIntent(Intent intent) {
+        if (intent == null || vodTab == null) return;
+        if (!intent.getBooleanExtra(BootReceiver.EXTRA_LIVE_MODE, false)) return;
+        intent.removeExtra(BootReceiver.EXTRA_LIVE_MODE);
+        restoreSearchOnResume = false;
+        vodTab.enterLive(true);
     }
 
     @Override
@@ -299,13 +318,29 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PLAYER && resultCode == RESULT_OK && data != null) {
-            String id = data.getStringExtra(PlayerActivity.EXTRA_CHANNEL_ID);
-            int idx = repo.indexOfId(id);
-            if (idx >= 0) {
-                liveTab.setChannelFromOutside(idx);
+        if (requestCode == REQ_PLAYER) {
+            if (resultCode == RESULT_OK && data != null) {
+                String id = data.getStringExtra(PlayerActivity.EXTRA_CHANNEL_ID);
+                int idx = repo.indexOfId(id);
+                if (idx >= 0) {
+                    liveTab.setChannelFromOutside(idx);
+                }
             }
+            // 电视端：从全屏直播返回后，焦点回到当前栏目的胶囊（视频 → 栏目）
+            if (vodTab != null) vodTab.onLivePlayerClosed();
+        } else if (requestCode == REQ_VOD_PLAYER) {
+            // 影视播放器关闭：电视端收起详情并把焦点交给栏目胶囊（视频 → 栏目）
+            if (vodTab != null) vodTab.onVideoPlayerClosed();
+        } else if (requestCode == SettingsTabView.REQ_DOWNLOAD_DIR && settingsTab != null) {
+            settingsTab.onDownloadDirActivityResult(requestCode, resultCode, data);
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (vodTab != null) vodTab.onStoragePermissionResult(requestCode);
+        if (settingsTab != null) settingsTab.onStoragePermissionResult(requestCode);
     }
 
     @Override
@@ -324,6 +359,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (vodTab.handleBack()) {
+            exitArmedUntil = 0L;
             // 从详情页 / 设置等返回首页时，不再弹出被隐藏的搜索结果
             if (hasHiddenSearch()) {
                 restoreSearchOnResume = false;
@@ -336,10 +372,19 @@ public class MainActivity extends Activity {
             return;
         }
         if (!Ui.isCompact(this)) {
-            // 电视端：已回到顶部状态栏且没有可回退的上一级 → 退出应用（不再固定跳回直播）
-            super.onBackPressed();
+            // 电视端返回层级：视频 → 栏目 → 搜索 → 退出提示 → 退出。
+            // 焦点已在顶部「搜索 / 当前源」时 handleBack 返回 false：第一次提示，2.5 秒内再按一次退出。
+            long now = SystemClock.uptimeMillis();
+            if (exitArmedUntil != 0L && now < exitArmedUntil) {
+                exitArmedUntil = 0L;
+                super.onBackPressed();
+            } else {
+                exitArmedUntil = now + EXIT_CONFIRM_MS;
+                Ui.toast(this, "再按一次退出程序");
+            }
             return;
         }
+        exitArmedUntil = 0L;
         if (vodTab.isLiveMode()) {
             super.onBackPressed();
             return;

@@ -53,6 +53,16 @@ public final class PlayerFactory {
                 .setLoadControl(loadControl)
                 .setHandleAudioBecomingNoisy(true);
         if (bandwidthMeter != null) builder.setBandwidthMeter(bandwidthMeter);
-        return builder.build();
+        ExoPlayer player = builder.build();
+        // 清晰度策略：固定选择设备支持的最高码率视频轨，关闭 ABR 自动降档。
+        // 否则网络稍有波动，ExoPlayer 的自适应码率就会切到低码率 / 低分辨率档，画面突然变模糊、出现马赛克。
+        // 用户手动选择清晰度时仍由 VideoQuality 的轨道 override 生效；切集 / 换频道后这个参数保持不变。
+        try {
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setForceHighestSupportedBitrate(true)
+                    .setForceLowestBitrate(false)
+                    .build());
+        } catch (Throwable ignored) {}
+        return player;
     }
 }

@@ -41,6 +41,18 @@ public final class AppDialog extends Dialog {
         void onText(String text);
     }
 
+    /** 影视下载选集回调：selected[i] 表示第 i 集是否勾选。 */
+    public interface OnEpisodes {
+        void onEpisodes(boolean[] selected);
+    }
+
+    /** 选集弹窗里每集的状态（用于展示与是否可勾选）。 */
+    public static final int EP_READY = 0;   // 未下载，可勾选
+    public static final int EP_DONE = 1;    // 已下载，不可勾选
+    public static final int EP_ACTIVE = 2;  // 下载中 / 排队中，不可勾选
+    public static final int EP_FAILED = 3;  // 之前失败，可勾选重试
+    public static final int EP_INVALID = 4; // 无有效地址，不可勾选
+
     private final Context c;
     private final boolean compact;
     private final DisplayMetrics dm;
@@ -99,6 +111,7 @@ public final class AppDialog extends Dialog {
             mark.setGravity(Gravity.CENTER);
             mark.setIncludeFontPadding(false);
             mark.setTextColor(d.rowTextColor(selected, true));
+            mark.setDuplicateParentStateEnabled(true);
             row.addView(mark, new LinearLayout.LayoutParams(Ui.dp(c, 24), LinearLayout.LayoutParams.WRAP_CONTENT));
 
             TextView label = Ui.tv(c, labels[i] == null ? "" : labels[i], d.dsp(14.5f),
@@ -106,6 +119,8 @@ public final class AppDialog extends Dialog {
             label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);
             label.setTextColor(d.rowTextColor(selected, false));
+            // 跟随行的聚焦状态切换文字颜色（遥控器聚焦时行背景为高亮色，文字需变为深色才清晰）
+            label.setDuplicateParentStateEnabled(true);
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             llp.leftMargin = Ui.dp(c, 6);
             row.addView(label, llp);
@@ -145,6 +160,262 @@ public final class AppDialog extends Dialog {
 
         d.showWith(root, n > 0 ? rows[checkedIndex] : cancel, false, false);
         return d;
+    }
+
+    /**
+     * 影视下载选集弹窗：剧集列表可逐集勾选 / 取消（默认勾选全部可下载剧集），顶部提供「全选 / 清空」快捷操作，
+     * 已下载 / 下载中的剧集只展示状态不可勾选。底部「开始下载 (N 集)」实时显示已选数量。
+     * 手机触屏与电视遥控器（方向键 + OK）均可操作。
+     */
+    public static AppDialog episodePicker(Context c, String title, String subtitle,
+                                         String[] labels, String[] states, final int[] status,
+                                         final OnEpisodes onOk) {
+        final AppDialog d = new AppDialog(c);
+        FrameLayout root = d.newRoot();
+        LinearLayout card = d.createCard(root, 620);
+        d.addHeader(card, title);
+
+        final int n = labels == null ? 0 : labels.length;
+        TextView sub = Ui.tv(c, subtitle == null ? "" : subtitle, d.dsp(12.5f), d.pal.muted, 400);
+        sub.setLineSpacing(Ui.dp(c, 3), 1f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = Ui.dp(c, 8);
+        card.addView(sub, subLp);
+
+        final boolean[] selectable = new boolean[n];
+        final boolean[] selected = new boolean[n];
+        int initCount = 0;
+        for (int i = 0; i < n; i++) {
+            int st = status != null && i < status.length ? status[i] : EP_READY;
+            selectable[i] = st == EP_READY || st == EP_FAILED;
+            selected[i] = selectable[i];
+            if (selected[i]) initCount++;
+        }
+        final int[] count = new int[]{initCount};
+        final TextView[] okHolder = new TextView[1];
+
+        // 快捷选择行：全选 / 清空 / 已选数量
+        LinearLayout quick = new LinearLayout(c);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        quick.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        qlp.topMargin = Ui.dp(c, 12);
+        card.addView(quick, qlp);
+        final TextView allBtn = d.makeQuickChip("全选");
+        final TextView noneBtn = d.makeQuickChip("清空");
+        quick.addView(allBtn);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        nlp.leftMargin = Ui.dp(c, 8);
+        quick.addView(noneBtn, nlp);
+        final TextView countView = Ui.tv(c, "", d.dsp(12.5f), d.pal.soft, 500);
+        countView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = Ui.dp(c, 10);
+        quick.addView(countView, clp);
+
+        LinearLayout list = new LinearLayout(c);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final LinearLayout[] rows = new LinearLayout[n];
+        final TextView[] marks = new TextView[n];
+        final TextView[] labelViews = new TextView[n];
+        final TextView[] stateViews = new TextView[n];
+        int gap = Ui.dp(c, 6);
+        View firstSelectable = null;
+        for (int i = 0; i < n; i++) {
+            final int idx = i;
+            final int st = status != null && i < status.length ? status[i] : EP_READY;
+            final boolean canPick = selectable[i];
+            LinearLayout row = new LinearLayout(c);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(d.pal.dialogRowBg(c));
+            row.setPadding(Ui.dp(c, 14), Ui.dp(c, 10), Ui.dp(c, 14), Ui.dp(c, 10));
+            row.setMinimumHeight(Ui.dp(c, 46));
+            row.setFocusable(canPick);
+            row.setClickable(canPick);
+            row.setFocusableInTouchMode(false);
+
+            TextView mark = Ui.tv(c, "", d.dsp(15f), d.pal.accent, 700);
+            mark.setGravity(Gravity.CENTER);
+            mark.setIncludeFontPadding(false);
+            mark.setDuplicateParentStateEnabled(true);
+            row.addView(mark, new LinearLayout.LayoutParams(Ui.dp(c, 24), LinearLayout.LayoutParams.WRAP_CONTENT));
+            marks[i] = mark;
+
+            TextView label = Ui.tv(c, labels[i] == null ? "" : labels[i], d.dsp(14.5f), d.pal.text, 500);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setDuplicateParentStateEnabled(true);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            llp.leftMargin = Ui.dp(c, 6);
+            row.addView(label, llp);
+            labelViews[i] = label;
+
+            String stateText = states != null && i < states.length && states[i] != null ? states[i] : "";
+            TextView stv = Ui.tv(c, stateText, d.dsp(12f), d.pal.muted, 500);
+            stv.setSingleLine(true);
+            stv.setDuplicateParentStateEnabled(true);
+            if (!stateText.isEmpty()) {
+                LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                slp2.leftMargin = Ui.dp(c, 10);
+                row.addView(stv, slp2);
+            }
+            stateViews[i] = stv;
+
+            if (canPick) {
+                row.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        selected[idx] = !selected[idx];
+                        d.stylePickRow(rows[idx], marks[idx], labelViews[idx], stateViews[idx], selected[idx], st, true);
+                        d.syncPickCount(countView, okHolder[0], selected, selectable, count);
+                    }
+                });
+                if (firstSelectable == null) firstSelectable = row;
+            }
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i < n - 1) rlp.bottomMargin = gap;
+            list.addView(row, rlp);
+            rows[i] = row;
+        }
+
+        int maxH = d.bodyMaxHeight(d.compact ? 0.46f : 0.5f, d.compact ? 300 : 280);
+        MaxScrollView sv = new MaxScrollView(c, maxH);
+        sv.addView(list, new FrameLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        svlp.topMargin = Ui.dp(c, 10);
+        card.addView(sv, svlp);
+
+        LinearLayout btns = d.addButtonRow(card);
+        TextView cancel = d.makeButton("取消", false);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        btns.addView(cancel);
+        final TextView ok = d.makeButton("开始下载", true);
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        olp.leftMargin = Ui.dp(c, 10);
+        btns.addView(ok, olp);
+        okHolder[0] = ok;
+
+        allBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                for (int i = 0; i < n; i++) {
+                    if (!selectable[i]) continue;
+                    selected[i] = true;
+                    int st = status != null && i < status.length ? status[i] : EP_READY;
+                    d.stylePickRow(rows[i], marks[i], labelViews[i], stateViews[i], true, st, true);
+                }
+                d.syncPickCount(countView, okHolder[0], selected, selectable, count);
+            }
+        });
+        noneBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                for (int i = 0; i < n; i++) {
+                    if (!selectable[i]) continue;
+                    selected[i] = false;
+                    int st = status != null && i < status.length ? status[i] : EP_READY;
+                    d.stylePickRow(rows[i], marks[i], labelViews[i], stateViews[i], false, st, true);
+                }
+                d.syncPickCount(countView, okHolder[0], selected, selectable, count);
+            }
+        });
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (count[0] <= 0) {
+                    Ui.toast(c, "请先勾选要下载的剧集");
+                    return;
+                }
+                d.dismiss();
+                if (onOk != null) onOk.onEpisodes(selected.clone());
+            }
+        });
+
+        for (int i = 0; i < n; i++) {
+            int st = status != null && i < status.length ? status[i] : EP_READY;
+            d.stylePickRow(rows[i], marks[i], labelViews[i], stateViews[i], selected[i], st, selectable[i]);
+        }
+        d.syncPickCount(countView, ok, selected, selectable, count);
+        View focus = firstSelectable != null ? firstSelectable : ok;
+        d.showWith(root, focus, false, false);
+        return d;
+    }
+
+    private TextView makeQuickChip(String text) {
+        TextView b = new TextView(c);
+        b.setText(text);
+        Ui.textSize(b, dsp(12.5f));
+        b.setTypeface(Ui.font(c, 600));
+        b.setIncludeFontPadding(false);
+        b.setSingleLine(true);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(Ui.dp(c, 16), Ui.dp(c, 7), Ui.dp(c, 16), Ui.dp(c, 7));
+        b.setFocusable(true);
+        b.setClickable(true);
+        b.setFocusableInTouchMode(false);
+        b.setBackground(pal.secondaryBtnBg(c));
+        b.setTextColor(pal.secondaryBtnText());
+        VodTheme.attachFocusScale(b, 1.05f, 0f);
+        return b;
+    }
+
+    private void stylePickRow(LinearLayout row, TextView mark, TextView label, TextView stateView,
+                              boolean selected, int status, boolean selectable) {
+        if (row == null) return;
+        row.setSelected(selected);
+        if (selectable) {
+            mark.setText(selected ? "✓" : "○");
+            mark.setTextColor(pickRowText(selected ? pal.accent : pal.muted));
+            label.setTextColor(pickRowText(selected ? pal.text : pal.soft));
+            label.setTypeface(Ui.font(c, selected ? 600 : 500));
+        } else {
+            mark.setText(status == EP_DONE ? "✓" : "");
+            mark.setTextColor(pickRowText(pal.muted));
+            label.setTextColor(pickRowText(pal.muted));
+            label.setTypeface(Ui.font(c, 400));
+        }
+        if (stateView != null && stateView.getText().length() > 0) {
+            int col = pal.muted;
+            if (status == EP_DONE) col = pal.accent;
+            else if (status == EP_ACTIVE) col = pal.soft;
+            else if (status == EP_FAILED) col = 0xFFFFB74D;
+            stateView.setTextColor(pickRowText(col));
+        }
+    }
+
+    /** 选集行内文字颜色：默认用各自颜色，所在行被遥控器聚焦 / 按下时统一变为高亮背景上的深色。 */
+    private ColorStateList pickRowText(int normal) {
+        return new ColorStateList(
+                new int[][]{
+                        new int[]{android.R.attr.state_focused},
+                        new int[]{android.R.attr.state_pressed},
+                        new int[]{}
+                },
+                new int[]{pal.accentDark, pal.accentDark, normal});
+    }
+
+    private void syncPickCount(TextView countView, TextView ok, boolean[] selected, boolean[] selectable, int[] count) {
+        int n = 0;
+        for (int i = 0; i < selected.length; i++) {
+            if (i < selectable.length && selectable[i] && selected[i]) n++;
+        }
+        count[0] = n;
+        if (countView != null) countView.setText("已选 " + n + " 集");
+        if (ok != null) ok.setText(n > 0 ? "开始下载 (" + n + " 集)" : "开始下载");
     }
 
     /** Scrollable message dialog (e.g. 关于云视TV). */

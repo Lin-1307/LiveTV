@@ -19,6 +19,17 @@ public class PlaybackPrefs {
     private static final String K_THEME = "player_theme";
     /** 已记住"硬解会蓝屏 / 不出画面、必须软解"的直播线路（channelId|urlHash）。 */
     private static final String K_SOFT_LINES = "soft_lines";
+    /** 离线下载目录：0 手机 / 内部存储公共 Download 目录（默认）/ 2 自定义目录（含 U盘 / 存储卡等外接存储）。 */
+    private static final String K_DOWNLOAD_DIR_MODE = "download_dir_mode";
+    /** 自定义下载目录的绝对路径（选择 U盘 / 存储卡时保存为 <U盘根目录>/云视TV）。 */
+    private static final String K_DOWNLOAD_DIR_CUSTOM = "download_dir_custom";
+    /** 电视端「直播模式」：开机自动进入直播界面，打开应用也默认进入「直播」（默认关闭）。 */
+    private static final String K_LIVE_MODE = "live_mode";
+
+    public static final int DOWNLOAD_DIR_PUBLIC = 0;
+    /** 旧版本（v1.0.30 及更早）的「应用专属目录」取值，已移除该选项；读到 1 时按默认 Download 目录处理。 */
+    private static final int LEGACY_DOWNLOAD_DIR_APP = 1;
+    public static final int DOWNLOAD_DIR_CUSTOM = 2;
 
     /** 应用主题：跟随系统 / 深色（默认，保持原有观感）/ 浅色 / 2027新年主题（红金节庆）。 */
     public static final int THEME_SYSTEM = 0;
@@ -173,6 +184,33 @@ public class PlaybackPrefs {
         sp.edit().remove(K_SOFT_LINES).apply();
     }
 
+    public int getDownloadDirMode() {
+        // 只保留 手机 Download（0）与 自定义目录 / U盘（2）；旧的 1（应用专属目录）按默认目录处理
+        int v = sp.getInt(K_DOWNLOAD_DIR_MODE, DOWNLOAD_DIR_PUBLIC);
+        return v == DOWNLOAD_DIR_CUSTOM ? DOWNLOAD_DIR_CUSTOM : DOWNLOAD_DIR_PUBLIC;
+    }
+
+    public void setDownloadDirMode(int v) {
+        sp.edit().putInt(K_DOWNLOAD_DIR_MODE, v == DOWNLOAD_DIR_CUSTOM ? DOWNLOAD_DIR_CUSTOM : DOWNLOAD_DIR_PUBLIC).apply();
+    }
+
+    public String getCustomDownloadDir() {
+        return sp.getString(K_DOWNLOAD_DIR_CUSTOM, "");
+    }
+
+    public void setCustomDownloadDir(String path) {
+        sp.edit().putString(K_DOWNLOAD_DIR_CUSTOM, path == null ? "" : path.trim()).apply();
+    }
+
+    /** 电视端「直播模式」：开机自启并直接进入电视直播界面（仅电视端设置页可见，默认关闭）。 */
+    public boolean getLiveMode() {
+        return sp.getBoolean(K_LIVE_MODE, false);
+    }
+
+    public void setLiveMode(boolean v) {
+        sp.edit().putBoolean(K_LIVE_MODE, v).apply();
+    }
+
     public void resetDefaults() {
         sp.edit()
                 .remove(K_ASPECT)
@@ -182,6 +220,9 @@ public class PlaybackPrefs {
                 .remove(K_SPEED)
                 .remove(K_THEME)
                 .remove(K_SOFT_LINES)
+                .remove(K_DOWNLOAD_DIR_MODE)
+                .remove(K_DOWNLOAD_DIR_CUSTOM)
+                .remove(K_LIVE_MODE)
                 .apply();
     }
 

@@ -53,7 +53,7 @@ final class VodTheme {
 
     private static int themeKind = AppTheme.KIND_DARK;
 
-    /** 按主题重写色板（深色恢复原始值，浅色换白底深字 / 蓝强调，2027新年换酒红底 / 鎏金强调）。 */
+    /** 按主题重写色板（深色恢复原始值，浅色换白底深字 / 蓝强调，2027新年换墨青底 / 青绿山岚 / 鎏金强调）。 */
     static void applyTheme(int kind) {
         themeKind = kind;
         if (kind == AppTheme.KIND_LIGHT) {
@@ -87,30 +87,30 @@ final class VodTheme {
             BAD_BG = 0x26DC2626;
             BAD_STROKE = 0x8CDC2626;
         } else if (kind == AppTheme.KIND_NEW_YEAR) {
-            // ---- 2027 新年主题：深酒红底 + 鎏金强调色，暖色文字
-            BG = 0xFF1A0709;
-            GLOW = 0xFF621F2A;
-            PANEL = 0xFF2A0D11;
-            PANEL2 = 0xFF3A141A;
-            TEXT = 0xFFFFF3E0;
-            MUTED = 0xFFC9A38F;
-            SOFT = 0xFFEBCDB6;
-            FAINT = 0xFFA87C66;
-            ACCENT = 0xFFFFC857;
-            ACCENT_BRIGHT = 0xFFFFE08A;
+            // ---- 2027 新年主题（国风「朱砂鎏金 · 青绿山水」）：墨青底 + 青绿山岚 + 鎏金强调
+            BG = 0xFF0C1517;
+            GLOW = 0xFF1B4B4A;
+            PANEL = 0xFF112024;
+            PANEL2 = 0xFF1A2F33;
+            TEXT = 0xFFFFF4E2;
+            MUTED = 0xFFC0AE90;
+            SOFT = 0xFFEAD9BD;
+            FAINT = 0xFF94805F;
+            ACCENT = 0xFFE8B54F;
+            ACCENT_BRIGHT = 0xFFFFD98A;
             ACCENT_RING = 0xFFFFE9B0;
-            ACCENT_DARK = 0xFF2A0D11;
+            ACCENT_DARK = 0xFF17272A;
             OK = 0xFF3DDC97;
             WARN = 0xFFFFB020;
             BAD = 0xFFFF5C5C;
-            UNKNOWN = 0xFFC29A82;
-            KEY_BG = 0xFF3A151C;
-            KEY_BORDER = 0xFF8A5A2B;
-            KEY_TEXT = 0xFFEBCDB6;
-            BORDER = 0x33FFD9A0;
-            BORDER_SOFT = 0x1FFFD9A0;
-            ACCENT_SOFT = 0x66FFC857;
-            DIVIDER = 0x24FFD9A0;
+            UNKNOWN = 0xFFBFAC8C;
+            KEY_BG = 0xFF1A2F33;
+            KEY_BORDER = 0xFF8A6A32;
+            KEY_TEXT = 0xFFEAD9BD;
+            BORDER = 0x33E8B54F;
+            BORDER_SOFT = 0x1FE8B54F;
+            ACCENT_SOFT = 0x66E8B54F;
+            DIVIDER = 0x24E8B54F;
             OK_BG = 0x2E3DDC97;
             OK_STROKE = 0x593DDC97;
             WARN_BG = 0x2EFFB020;
@@ -229,7 +229,7 @@ final class VodTheme {
         int[] colors = themeKind == AppTheme.KIND_LIGHT
                 ? new int[]{0xFFE2E8F0, 0xFFCBD5E1}
                 : themeKind == AppTheme.KIND_NEW_YEAR
-                ? new int[]{0xFF5A1F27, 0xFF2A0D11}
+                ? new int[]{0xFF2A4D4A, 0xFF112024}
                 : new int[]{0xFF1D2A3D, 0xFF101722};
         GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
         d.setShape(GradientDrawable.RECTANGLE);
